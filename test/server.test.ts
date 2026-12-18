@@ -1,0 +1,70 @@
+import { type Server, createServer, request } from "node:http";
+import type { AddressInfo } from "node:net";
+import { join } from "node:path";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { Index, makeHandler } from "../src/server/app.ts";
+
+const DEMO = join(import.meta.dirname, "..", "demo");
+let server: Server;
+let port = 0;
+
+beforeAll(async () => {
+  const index = new Index(DEMO);
+  server = createServer(makeHandler(index, { root: DEMO }, () => port));
+  await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+  port = (server.address() as AddressInfo).port;
+});
+afterAll(() => new Promise<void>((done) => server.close(() => done())));
+
+const get = (path: string, init?: RequestInit) => fetch(`http://127.0.0.1:${port}${path}`, init);
+
+describe("the server", () => {
+  it("answers the entry page", async () => {
+    const res = await get("/api/entry?id=D-004");
+    expect(res.status).toBe(200);
+    const page = await res.json();
+    expect(page.entry).toMatchObject({ id: "D-004", status: "accepted" });
+    expect(page.links.some((l: { relation: string }) => l.relation === "supersedes")).toBe(true);
+  });
+
+  it("names who cites an ID nothing defines", async () => {
+    const res = await get("/api/entry?id=D-009");
+    expect(res.status).toBe(404);
+    const body = await res.json();
+    expect(body.citedBy.map((l: { other: { id: string } }) => l.other.id)).toEqual(["D-005"]);
+  });
+
+  it("says what the project holds", async () => {
+    const info = await (await get("/api/project")).json();
+    expect(info).toMatchObject({ name: "Fernhollow", unresolved: 1, problems: [] });
+    expect(info.counts.ruling).toBe(6);
+  });
+
+  it("serves media inert, and nothing else from the project", async () => {
+    const ok = await get("/media/assets/plates/plate-01.svg");
+    expect(ok.status).toBe(200);
+    expect(ok.headers.get("content-type")).toBe("image/svg+xml");
+    expect(ok.headers.get("content-security-policy")).toContain("sandbox");
+    expect((await get("/media/ephir.json")).status).toBe(404);
+    expect((await get("/media/docs/decisions.md")).status).toBe(404);
+    expect((await get("/media/../package.json")).status).toBe(404);
+    expect((await get("/media/%2e%2e/package.json")).status).toBe(404);
+  });
+
+  it("refuses a request addressed to another host", async () => {
+    // fetch will not set Host, so this goes through node:http, as a rebound DNS name would arrive.
+    const status = await new Promise<number>((done, fail) => {
+      const req = request({ host: "127.0.0.1", port, path: "/api/project", headers: { host: `evil.example:${port}` } }, (res) => {
+        res.resume();
+        done(res.statusCode ?? 0);
+      });
+      req.on("error", fail);
+      req.end();
+    });
+    expect(status).toBe(403);
+  });
+
+  it("refuses writes", async () => {
+    expect((await get("/api/entry?id=D-004", { method: "POST" })).status).toBe(405);
+  });
+});

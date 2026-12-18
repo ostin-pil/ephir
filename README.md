@@ -12,9 +12,30 @@ links you add, layouts) lives in a store of its own, outside the project.
 
 ## Status
 
-Design only. `docs/design.md` is the spec: the model, the sources it reads, the
-four core views (entry page, trace, graph, timeline) and the extensions on top
-(hubs, a board). Nothing is built yet.
+Step 1 of the plan in `docs/design.md` is built: the index and the entry page.
+ephir reads a project through its Markdown, register, decision-log and klin
+ledger adapters, resolves every ID, tag, wikilink and path to an entry, and
+serves a page that lists every entry and opens each one with its text, its
+pictures, and what it links to and what links to it, each link with the line
+it was read from. The trace, the graph, the timeline and the store come next.
+
+## Running it
+
+Node 24 or later.
+
+```
+npm install
+npm run build
+npm start                      # the demo project in demo/
+npm start -- path/to/project   # any project with an ephir.json
+```
+
+Then open http://127.0.0.1:4870/. `npm run dev` serves the page through Vite
+instead, for working on it. `npm test` runs the tests.
+
+A project describes its sources in an `ephir.json` at its root; `demo/ephir.json`
+is an example. The demo project, Fernhollow, is made up, so the tests and
+screenshots never need a real one.
 
 ## Tools
 

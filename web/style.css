@@ -138,7 +138,9 @@ main:focus { outline: none; }
 .cards:not(.cards-media) .card .thumb { width: 64px; height: 48px; aspect-ratio: auto; margin: 6px 8px 6px 0; border: 1px solid var(--line); border-radius: 6px; }
 .cards:not(.cards-media) .card-body { flex: 1; }
 .card-body { display: flex; flex-direction: column; gap: 4px; padding: 10px 12px; }
-.card-title { font-weight: 560; }
+.card-title { font-weight: 560; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; line-clamp: 3; overflow: hidden; }
+.more { margin-top: 10px; padding: 6px 14px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--ink); font: inherit; cursor: pointer; }
+.more:hover { border-color: var(--accent); }
 .card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: var(--muted); font-size: 13px; }
 
 .kind {
@@ -216,7 +218,7 @@ main:focus { outline: none; }
 .other:hover .other-title { text-decoration: underline; }
 .other .dot { width: 9px; height: 9px; border-radius: 50%; background: var(--k); flex: none; }
 .other .mini { width: 34px; height: 26px; object-fit: cover; border-radius: 4px; border: 1px solid var(--line); flex: none; }
-.other-title { font-weight: 560; }
+.other-title { font-weight: 560; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .other code { color: var(--muted); }
 .other .why { font-size: 12px; }
 .crumbs .other { background: color-mix(in srgb, var(--k) 10%, transparent); }

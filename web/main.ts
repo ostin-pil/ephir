@@ -135,14 +135,31 @@ function renderHome(filter: string) {
       info.problems.length ? h("ul", { class: "problems" }, ...info.problems.map((p) => h("li", {}, p))) : null,
     ),
     needle && shown.length === 0 ? h("p", { class: "empty" }, `Nothing matches “${filter}”.`) : null,
-    ...kinds.map((kind) =>
-      h("section", { class: "group" },
-        h("h2", {}, KIND_LABEL[kind] ?? kind, h("span", { class: "count" }, String(shown.filter((e) => e.kind === kind).length))),
-        h("div", { class: `cards${kind === "asset" ? " cards-media" : ""}` }, ...shown.filter((e) => e.kind === kind).map(entryCard)),
-      ),
-    ),
+    ...kinds.map((kind) => group(kind, shown.filter((e) => e.kind === kind), expanded.has(kind) || needle !== "")),
   ];
   view.replaceChildren(...parts.filter((p): p is Node | string => !!p));
+}
+
+/** A real project has thousands of sections, so a group shows its first few until asked. */
+const GROUP_LIMIT = 48;
+const expanded = new Set<string>();
+
+function group(kind: string, list: Summary[], all: boolean) {
+  const cards = h("div", { class: `cards${kind === "asset" ? " cards-media" : ""}` }, ...(all ? list : list.slice(0, GROUP_LIMIT)).map(entryCard));
+  const more =
+    !all && list.length > GROUP_LIMIT
+      ? h("button", { class: "more", type: "button" }, `Show all ${list.length}`)
+      : null;
+  more?.addEventListener("click", () => {
+    expanded.add(kind);
+    cards.replaceChildren(...list.map(entryCard));
+    more.remove();
+  });
+  return h("section", { class: "group" },
+    h("h2", {}, KIND_LABEL[kind] ?? kind, h("span", { class: "count" }, String(list.length))),
+    cards,
+    more,
+  );
 }
 
 function rank(order: string[], key: string) {

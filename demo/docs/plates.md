@@ -11,6 +11,8 @@ to make `assets/plates/plate-01.svg`. Brief B1.
 
 The first plate posed at rest (D-004). Its wash was made with the wash model,
 not by hand; the file is `assets/plates/plate-02.svg`. Brief B2.
+The pose was checked against a model that turns,
+`assets/models/fogwing.glb`.
 
 ## Plate 3, the lantern tussock
 

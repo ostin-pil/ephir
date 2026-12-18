@@ -189,6 +189,8 @@ export interface Summary {
   status?: string;
   date?: string;
   thumb?: string;
+  /** The first model, for an entry with a model and no picture. */
+  model?: string;
 }
 
 export interface LinkView {
@@ -211,6 +213,8 @@ export function summary(entry: Entry): Summary {
   if (entry.date) s.date = entry.date;
   const thumb = entry.media.find((m) => m.type === "image");
   if (thumb) s.thumb = thumb.path;
+  const model = entry.media.find((m) => m.type === "model");
+  if (model) s.model = model.path;
   return s;
 }
 

@@ -15,7 +15,7 @@ describe("the demo project", () => {
   it("reads every kind the first adapters make", () => {
     const counts: Record<string, number> = {};
     for (const e of graph.entries.values()) counts[e.kind] = (counts[e.kind] ?? 0) + 1;
-    expect(counts).toMatchObject({ inspiration: 5, ruling: 6, brief: 4, asset: 3, maker: 2 });
+    expect(counts).toMatchObject({ inspiration: 5, ruling: 6, brief: 4, asset: 4, maker: 3 });
     expect(counts.section).toBeGreaterThanOrEqual(8);
     expect(graph.problems).toEqual([]);
   });
@@ -40,6 +40,7 @@ describe("the demo project", () => {
     expect(has("D-005", "mentions", "docs/style.md#palette")).toBe(true);
     expect(has("docs/style.md#lettering", "mentions", "docs/plates.md#plate-2-the-fogwing")).toBe(true);
     expect(has("docs/style.md#pose", "shows", "plate-01")).toBe(true);
+    expect(has("docs/plates.md#plate-2-the-fogwing", "mentions", "fogwing-model")).toBe(true);
   });
 
   it("keeps a link to an ID nothing defines, marked unresolved", () => {

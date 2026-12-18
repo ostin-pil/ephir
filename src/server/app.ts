@@ -30,7 +30,7 @@ export const TYPES: Record<string, string> = {
 
 /** Media is project content: served inert, so an SVG cannot run script on this origin. */
 const MEDIA_CSP = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; sandbox";
-const PAGE_CSP = "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'";
+const PAGE_CSP = "default-src 'self'; img-src 'self' data: blob:; connect-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; object-src 'none'; base-uri 'none'";
 
 export interface AppOptions {
   root: string;

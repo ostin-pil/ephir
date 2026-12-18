@@ -45,6 +45,9 @@ describe("the server", () => {
     expect(ok.status).toBe(200);
     expect(ok.headers.get("content-type")).toBe("image/svg+xml");
     expect(ok.headers.get("content-security-policy")).toContain("sandbox");
+    const model = await get("/media/assets/models/fogwing.glb");
+    expect(model.headers.get("content-type")).toBe("model/gltf-binary");
+    expect(new Uint8Array(await model.arrayBuffer()).slice(0, 4)).toEqual(new Uint8Array([0x67, 0x6c, 0x54, 0x46]));
     expect((await get("/media/ephir.json")).status).toBe(404);
     expect((await get("/media/docs/decisions.md")).status).toBe(404);
     expect((await get("/media/../package.json")).status).toBe(404);

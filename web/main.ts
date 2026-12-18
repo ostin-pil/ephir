@@ -104,7 +104,9 @@ function entryCard(s: Summary) {
   return h(
     "a",
     { class: `card k-${cssKind(s.kind)}`, href: entryHref(s.id) },
-    s.thumb ? h("img", { class: "thumb", src: mediaUrl(s.thumb), alt: "", loading: "lazy" }) : null,
+    s.thumb
+      ? h("img", { class: "thumb", src: mediaUrl(s.thumb), alt: "", loading: "lazy" })
+      : s.model ? h("span", { class: "thumb thumb-model", "aria-hidden": "true" }, "3D") : null,
     h("span", { class: "card-body" },
       h("span", { class: "card-title" }, s.title),
       h("span", { class: "card-meta" }, sub ? h("code", {}, sub) : null, statusPill(s.status), s.date ? h("span", { class: "date" }, s.date) : null),
@@ -200,7 +202,11 @@ function mediaBlock(entry: Entry, text: HTMLElement | null) {
     ...media.map((m) =>
       m.type === "image"
         ? h("figure", {}, h("img", { src: mediaUrl(m.path), alt: m.alt ?? "" }), h("figcaption", {}, h("code", {}, m.path)))
-        : h("figure", { class: "file" }, h("span", { class: "file-kind" }, m.type === "model" ? "3D model" : "file"), h("figcaption", {}, h("code", {}, m.path))),
+        : m.type === "model"
+          ? h("figure", { class: "model" },
+              h("div", { class: "viewer", "data-model": mediaUrl(m.path), role: "img", "aria-label": `3D model ${m.path}` }, h("span", { class: "loading" }, "Loading the model…")),
+              h("figcaption", {}, h("code", {}, m.path), h("span", { class: "hint" }, "drag to turn, scroll to zoom")))
+          : h("figure", { class: "file" }, h("span", { class: "file-kind" }, "file"), h("figcaption", {}, h("code", {}, m.path))),
     ),
   );
 }
@@ -358,14 +364,34 @@ function linksBlock(links: LinkView[], self: string) {
   );
 }
 
+// Models load three.js on first use, and each viewer stops when its page goes.
+
+let viewers: { dispose(): void }[] = [];
+
+async function mountModels() {
+  const hosts = [...view.querySelectorAll<HTMLElement>(".viewer[data-model]")];
+  if (hosts.length === 0) return;
+  const { mountModel } = await import("./model.ts");
+  for (const host of hosts) {
+    try {
+      viewers.push(await mountModel(host, host.dataset.model!));
+    } catch (err) {
+      host.replaceChildren(h("span", { class: "loading" }, `Could not show this model: ${(err as Error).message}`));
+    }
+  }
+}
+
 // Routing: #/ is the index, #/e/<id> an entry, and ?q= a search.
 
 async function route() {
+  viewers.forEach((v) => v.dispose());
+  viewers = [];
   const hash = location.hash || "#/";
   try {
     if (hash.startsWith("#/e/")) {
       await renderEntry(decodeURIComponent(hash.slice(4)));
       window.scrollTo(0, 0);
+      await mountModels();
     } else {
       const query = new URLSearchParams(hash.split("?")[1] ?? "").get("q") ?? "";
       q.value = query;

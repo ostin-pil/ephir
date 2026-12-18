@@ -17,10 +17,12 @@
   },
   "dependencies": {
     "dompurify": "^3.5.1",
-    "marked": "^18.4.2"
+    "marked": "^18.4.2",
+    "three": "^0.187.0"
   },
   "devDependencies": {
     "@types/node": "^26.6.12",
+    "@types/three": "^0.187.0",
     "typescript": "^7.1.2",
     "vite": "^8.4.4",
     "vitest": "^5.1.2"

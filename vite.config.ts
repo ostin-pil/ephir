@@ -4,5 +4,6 @@ import { defineConfig } from "vite";
 // In development the server mounts Vite as middleware instead (`npm run dev`).
 export default defineConfig({
   root: "web",
-  build: { outDir: "../dist/web", emptyOutDir: true },
+  // three.js is its own chunk, loaded only by an entry page that shows a model.
+  build: { outDir: "../dist/web", emptyOutDir: true, chunkSizeWarningLimit: 800 },
 });

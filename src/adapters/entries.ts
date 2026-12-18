@@ -61,6 +61,13 @@ export function parseLead(lead: string, id: string, statuses: string[]) {
     }
   }
   const date = DATE.exec(rest)?.[1];
+  // "REJECTED 2026-11-30 by the studio: no cut-gel colour": the words before the colon
+  // say who ruled and when, which the status and date already carry.
+  const prefix = new RegExp(`^[\\s.:,—–-]*(?:${statuses.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")).join("|")})\\b[^:]{0,60}:\\s*`, "i");
+  if (statuses.length && prefix.test(rest)) {
+    rest = rest.replace(prefix, "");
+    rest = rest.charAt(0).toUpperCase() + rest.slice(1);
+  }
   // A parenthesis holding only status words or a date is metadata, not title.
   rest = rest.replace(/\(([^)]*)\)/g, (all, inner: string) => {
     const words = inner.split(/[\s,;]+/).filter(Boolean);
@@ -68,7 +75,7 @@ export function parseLead(lead: string, id: string, statuses: string[]) {
     return meta ? "" : all;
   });
   const title = rest
-    .replace(/\*\*/g, "")
+    .replace(/\*+/g, "")
     .replace(/^[\s.:,—–-]+|[\s.:,—–-]+$/g, "")
     .replace(/\s{2,}/g, " ");
   return { title, status, date };
@@ -87,6 +94,8 @@ export function readEntryPage(file: string, lines: string[], rules: EntryRules, 
   const links: RawLink[] = [];
   let open: Open | null = null;
   let header: string[] | null = null;
+  // A heading that is only a status word ("## Open") gives the entries under it that status.
+  let group: { status: string; level: number } | null = null;
   const page: Entry = { id: file, kind: "file", title: file, origin: { file, lines: [1, lines.length] }, text: "", media: [] };
   const intro: string[] = [];
   let started = false;
@@ -107,7 +116,8 @@ export function readEntryPage(file: string, lines: string[], rules: EntryRules, 
     started = true;
     const { title, status, date } = parseLead(lead, id, rules.statuses);
     const entry: Entry = { id, kind: rules.kind, title: title || id, origin: { file, lines: [n, n] }, text: "", media: [] };
-    if (status) entry.status = status;
+    const groupStatus = group && level > group.level ? group.status : undefined;
+    if (status ?? groupStatus) entry.status = (status ?? groupStatus)!;
     if (date) entry.date = date;
     links.push({ from: id, to: { type: "path", value: file }, relation: "in", evidence: { file, line: n, quote: quote(line) } });
     links.push(...scanLine(lead, n, { ...scan, from: id, file }));
@@ -129,6 +139,10 @@ export function readEntryPage(file: string, lines: string[], rules: EntryRules, 
           continue;
         }
         if (current && h.level <= current.level) close();
+        if (group && h.level <= group.level) group = null;
+        const word = h.text.replace(/[*_]/g, "").trim().toLowerCase();
+        const status = rules.statuses.find((st) => st.toLowerCase() === word);
+        if (status) group = { status: status.toLowerCase(), level: h.level };
         header = null;
         continue;
       }
@@ -150,7 +164,9 @@ export function readEntryPage(file: string, lines: string[], rules: EntryRules, 
         if (!header) header = cells.map((c) => c.toLowerCase().replace(/\*\*/g, ""));
       } else {
         header = null;
-        const bold = rules.boldLead ? /^\*\*([^*]+)\*\*/.exec(line.trim()) : null;
+        // The lead ends at the first `**` not followed by another star, so an
+        // italic inside it (`**D-006. ... the *cover*.**`) does not cut it short.
+        const bold = rules.boldLead ? /^\*\*(.+?)\*\*(?!\*)/.exec(line.trim()) : null;
         const m = bold ? rules.id.exec(bold[1]!) : null;
         if (bold && m) {
           start(m[0], bold[1]!, n, 7, line);

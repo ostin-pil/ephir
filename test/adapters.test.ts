@@ -174,6 +174,44 @@ Not part of any ruling: D-001.
   });
 });
 
+describe("decision logs grouped by status", () => {
+  const rules = rulesFor({ adapter: "decision-log", id: "D-\\d{3}", paths: [], statuses: ["ruled", "open", "rejected"] });
+  const page = readEntryPage(
+    "docs/decisions.md",
+    lines(`
+# Decisions
+
+## Open
+
+**D-101.** Lanterns on every plate? Still argued.
+
+**D-102. RULED 2026-12-01 by the studio: the index is set in *small* capitals.** Done.
+
+## Rejected
+
+**D-103. A second wash.** It muddied the line.
+
+## Notes
+
+**D-104. No group above this one.**
+`),
+    rules,
+    scan,
+  );
+  const byId = new Map(page.entries.map((e) => [e.id, e]));
+
+  it("gives a ruling the status of the heading it sits under, unless its own lead names one", () => {
+    expect(byId.get("D-101")?.status).toBe("open");
+    expect(byId.get("D-102")?.status).toBe("ruled");
+    expect(byId.get("D-103")?.status).toBe("rejected");
+    expect(byId.get("D-104")?.status).toBeUndefined();
+  });
+
+  it("reads a bold lead with an italic inside it, and drops a status prefix from the title", () => {
+    expect(byId.get("D-102")).toMatchObject({ title: "The index is set in small capitals", date: "2026-12-01", text: "Done." });
+  });
+});
+
 describe("klin ledgers", () => {
   const records = [
     { id: "sketch", kind: "image", paths: ["art/sketch.svg"], source: { retrieved: "2026-11-02T10:00:00Z" }, notes: "Under D-001." },

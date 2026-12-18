@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 240" width="320" height="240">
+  <title>Plate 1 sketch: the ember hawk, in pencil</title>
+  <rect width="320" height="240" fill="#f6f3ec"/>
+  <g fill="none" stroke="#8a8780" stroke-width="1.2" stroke-linecap="round">
+    <path d="M60 200 Q160 150 270 196 Q170 222 60 200 Z"/>
+    <path d="M70 199 Q165 175 262 196"/>
+    <path d="M160 92 L160 150"/>
+    <path d="M160 100 C120 60 70 70 78 108 C84 134 130 132 158 118"/>
+    <path d="M160 100 C200 60 250 70 242 108 C236 134 190 132 162 118"/>
+    <path d="M158 122 C130 140 104 156 116 172 C130 184 152 158 159 132"/>
+    <path d="M162 122 C190 140 216 156 204 172 C190 184 168 158 161 132"/>
+    <path d="M156 92 Q146 74 134 70 M164 92 Q174 74 186 70"/>
+  </g>
+  <g stroke="#b8b4aa" stroke-width="0.6">
+    <path d="M40 228 H280"/>
+    <path d="M40 224 V232 M80 225 V231 M120 224 V232 M160 225 V231 M200 224 V232 M240 225 V231 M280 224 V232"/>
+  </g>
+</svg>

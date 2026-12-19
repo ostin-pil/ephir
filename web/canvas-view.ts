@@ -23,6 +23,8 @@ const OVERLAY_BUDGET = 1400;
 const SETTLE_MS = 110;
 /** On-screen card width from which the model under the pointer turns live. */
 const LIVE_AT = 100;
+/** On-screen card width from which the cards in view get the larger thumbnails. */
+const LARGE_AT = 96;
 const FLY_MS = 320;
 
 /** How each relation is drawn, in CANVAS_RELATIONS order. */
@@ -108,7 +110,8 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
       "cards",
       c.id.map((_, i) => ({ x: c.x[i]!, y: c.y[i]!, w: c.w[i]!, h: c.h[i]!, fill: theme.card, border: theme.cardBorder, stripe: rgba(kindColour(data.kinds[c.kind[i]!]!)), radius: 8 })),
     );
-    gl.setPictures("pictures", [], media.arrays);
+    gl.setPictures("pictures", [], media.small.arrays);
+    gl.setPictures("pictures-near", [], media.large.arrays);
     gl.setPictures("live", [], null);
     gl.setLines("focus", []);
     gl.setBoxes("ring", []);
@@ -176,7 +179,9 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
 
   function buildPictures() {
     const alpha = cardAlpha();
-    gl.setPictures("pictures", media.instances(alpha), media.arrays);
+    const { small, large } = media.instances(alpha);
+    gl.setPictures("pictures", small, media.small.arrays);
+    gl.setPictures("pictures-near", large, media.large.arrays);
     const live = media.liveInstance(alpha);
     gl.setPictures("live", live.pictures, live.arrays);
   }
@@ -249,13 +254,13 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
     }
 
     const cw = 240 * s;
-    // Thumbnails for the cards on screen and a margin round them, nearest the centre first.
-    if (cw >= gl.pictureMinPx) {
-      const mx = (x1 - x0) * 0.5, my = (y1 - y0) * 0.5;
-      const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
-      const d = (i: number) => (c.x[i]! + c.w[i]! / 2 - cx) ** 2 + (c.y[i]! + c.h[i]! / 2 - cy) ** 2;
-      media.want(cardIndex.search(x0 - mx, y0 - my, x1 + mx, y1 + my).filter((i) => media.has(i)).sort((a, b) => d(a) - d(b)));
-    } else media.want([]);
+    // Small thumbnails for the cards on screen and a margin round them, large
+    // ones for the cards on screen once they are big enough; nearest the centre first.
+    const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+    const d = (i: number) => (c.x[i]! + c.w[i]! / 2 - cx) ** 2 + (c.y[i]! + c.h[i]! / 2 - cy) ** 2;
+    const around = (x: number, y: number) => cardIndex.search(x0 - x, y0 - y, x1 + x, y1 + y).filter((i) => media.has(i)).sort((a, b) => d(a) - d(b));
+    media.small.want(cw >= gl.pictureMinPx ? around((x1 - x0) * 0.5, (y1 - y0) * 0.5) : []);
+    media.large.want(cw >= LARGE_AT ? around(0, 0) : []);
     updateLive();
     if (cw >= TITLE_AT) {
       const visible = cardIndex.search(x0, y0, x1, y1);

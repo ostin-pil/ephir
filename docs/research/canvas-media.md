@@ -50,4 +50,23 @@ Keep the spike's shape and change three things before it ships.
 2. **Two tiers, not one.** A 64 px tier for every card with media (about 21 MiB per 1,000 thumbnails with mips) so the board never shows a blank card. Add a 256 or 512 px pool of a few hundred slots for cards near the camera, swapped only when the camera settles. The DOM image over the closest cards can then go.
 3. **Turn models cheaply.** Keep the live turn for the hovered or selected model only. If 4 ms a frame proves too much on a slower machine, record 24 angles once into a strip and scrub them by pointer position, which costs nothing per frame.
 
+## After the spike: thumbnails kept in the store
+
+The first and second recommendations are built. The server makes each picture's thumbnails at 64 and 256 px with sharp, from one decode, and keeps them as WebP in ephir's store (`src/store/store.ts`, `src/thumbs.ts`). They are served under a key of the file's path, size and modification time, marked immutable, so the browser keeps them too. A model's still is drawn once by the page and sent to the server to keep. On the page, a 64 px tier serves every card with media and a 256 px pool of 128 slots serves the cards in view once they are 96 px wide. The DOM image over the closest cards stays for now, for full resolution.
+
+Drawing stills on the page's thread stalled pans: a still took 16 to 88 ms there, even when deferred to idle time, because one draw cannot be split. They are now drawn in a worker on an OffscreenCanvas (`web/still-worker.ts`), with the page's own renderer kept only for the live model and as a fallback.
+
+Measured as before, panning down the asset frame at 45% zoom, 120 frames with a pause every 40:
+
+| What | Result |
+|---|---|
+| Cold: empty store and browser cache, 78 small and 18 large thumbnails made, 5 model stills drawn and sent | frame interval p50 4.0 ms, p99 19.4 ms, max 20.1 ms; no long tasks |
+| Thumbnail made by the server and fetched, cold | p50 53 ms, p90 95 ms |
+| Model still drawn in the worker and returned | 32 to 52 ms; the first 252 ms while the worker and three.js start |
+| Warm: a reload, every thumbnail from the browser's cache | fetch and decode p50 8 ms; no still drawn |
+| On disk | about 2.6 KB a thumbnail |
+| GPU memory | 11 MiB for the first 512 small slots; the large pool grows 11 MiB at a time |
+
+The numbers moved a few milliseconds between runs on the same machine, and some runs had a handful of 23 to 30 ms frames with nothing of ephir's on the main thread. Run it on a slower machine before trusting the margin.
+
 Still open: whether far-out cards should show their picture's average colour instead of their kind's (it would break the rule that colour means kind, and makes a picture board recognisable from afar), and video and audio cards, which the demo has no examples of yet.

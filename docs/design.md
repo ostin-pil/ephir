@@ -103,6 +103,8 @@ What it holds:
 Every write goes through one store module, which is the only code that opens a
 file for writing. A test walks every other module and fails if one does.
 
+Built so far (session 2): `src/store/store.ts` finds the folder (`%LOCALAPPDATA%\ephir\<project>-<hash>\` and its macOS and XDG equivalents, or `--store`), and its first contents are a cache: thumbnails of the project's media at 64 and 256 px, kept by a key of the file's path, size and modification time. The server makes picture thumbnails with sharp. A model's still is drawn by the page, in a worker, and sent to `POST /api/thumb`, the server's first write route, which needs the token `/api/project` hands the page. The cache is not under git and can be deleted at any time; the owner's own data, when it comes, will be.
+
 ## The core views
 
 **The canvas comes first.** The owner asked for a Miro-like board as the main
@@ -169,10 +171,10 @@ The first:
   camera and flatbush for hit-testing. Tables use TanStack Virtual; three.js
   turns models on the entry page.
 - **Pictures and models on the canvas** are drawn by WebGL too, since session
-  2: thumbnails in texture arrays, one draw per array, model stills drawn by
-  one shared three.js renderer, and the hovered model turning live.
-  `docs/research/canvas-media.md` has the spike's numbers and what should
-  change before it ships (thumbnails kept in the store, two tiers).
+  2: thumbnails from the store in texture arrays, a 64 px tier for every card
+  and a 256 px pool near the camera, one draw per array; model stills drawn in
+  a worker; the hovered model turning live on the page.
+  `docs/research/canvas-media.md` has the measurements.
 - **Why raw WebGL2 and the grouped layout,** measured on a generated
   10,000-entry, 30,000-link version of the demo (`scripts/demo-large.ts`,
   `scripts/bench-layout.ts`, `web/bench.html`):

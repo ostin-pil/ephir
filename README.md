@@ -20,8 +20,9 @@ display's refresh rate. Select a card to see its links and open it in the
 inspector; Ctrl/Cmd+K finds any entry and flies to it. The same entries are a
 sortable table and a wall of pictures, with one shared filter and selection,
 and each entry has a full page with its text, pictures, turning 3D models and
-every link with the line it was read from. The store (hand placement, notes),
-the trace and the timeline come next.
+every link with the line it was read from.
+
+Pictures and 3D models show on the canvas too, drawn by WebGL from thumbnails that ephir makes once and keeps in its store, and the model under the pointer turns. Hand placement and notes in the store, the trace and the timeline come next.
 
 ## Running it
 
@@ -43,6 +44,8 @@ about 10,000 entries and 30,000 links to `.cache/demo-large`; serve that with
 `npm run dev -- .cache/demo-large` and open `/bench.html?r=webgl` (or
 `?r=pixi`) for the renderer bench. `node scripts/bench-layout.ts` times the
 layout engines.
+
+ephir keeps what it makes (so far, thumbnails of the project's media) in a store outside the project: `%LOCALAPPDATA%\ephir` on Windows, `~/Library/Application Support/ephir` on macOS and `~/.local/share/ephir` elsewhere, one folder per project. `--store <dir>` or the `EPHIR_STORE` variable puts it somewhere else, and the server prints where it is on start. Deleting a project's `cache` folder there is safe: thumbnails are made again when needed.
 
 A project describes its sources in an `ephir.json` at its root; `demo/ephir.json`
 is an example. The demo project, Fernhollow, is made up, so the tests and

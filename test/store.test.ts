@@ -1,4 +1,4 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, describe, expect, it } from "vitest";
@@ -35,6 +35,20 @@ describe("the store", () => {
     expect(() => store.writeThumb("../../etc", 64, Buffer.from("x"))).toThrow();
     expect(() => store.readThumb("abc/def0123", 64)).toThrow();
     expect(() => store.writeThumb("abcdef0123456789", -1, Buffer.from("x"))).toThrow();
+  });
+
+  it("keeps placement as sorted JSONL, skipping and counting lines it cannot read", () => {
+    const store = new Store("/work/placed", base);
+    expect(store.readPlacement()).toEqual({ records: [], unreadable: 0 });
+    store.writePlacement([
+      { kind: "card", id: "D-2", frame: "docs/decisions.md", dx: 10, dy: 20 },
+      { kind: "frame", id: "docs/decisions.md", x: -40, y: 80 },
+    ]);
+    const text = readFileSync(join(store.dir, "placement.jsonl"), "utf8");
+    expect(text.split("\n")[0]).toBe('{"kind":"frame","id":"docs/decisions.md","x":-40,"y":80}');
+    expect(store.readPlacement().records).toHaveLength(2);
+    writeFileSync(join(store.dir, "placement.jsonl"), `${text}not json\n{"kind":"frame","id":"x"}\n`);
+    expect(store.readPlacement()).toMatchObject({ unreadable: 2 });
   });
 
   it("can drop its cache, which is made again on demand", () => {

@@ -153,3 +153,47 @@ describe("thumbnails", () => {
     expect((await get("/thumb/64/../package.json")).status).toBe(404);
   });
 });
+
+describe("placement", () => {
+  const place = async (changes: unknown, token?: string) =>
+    get("/api/place", { method: "POST", headers: { "content-type": "application/json", ...(token ? { "x-ephir-token": token } : {}) }, body: JSON.stringify({ changes }) });
+
+  it("keeps a frame where the owner put it, answers what moved, and lays out with it from then on", async () => {
+    const { token } = await (await get("/api/project")).json();
+    const before = await (await get("/api/canvas")).json();
+    const i = before.cards.id.indexOf("D-004");
+    const frame = before.frames[before.cards.frame[i]];
+
+    expect((await place([{ kind: "frame", id: frame.id, x: 0, y: 0 }])).status).toBe(403);
+    const res = await place([{ kind: "frame", id: frame.id, x: frame.ax - 700, y: frame.ay + 50 }], token);
+    expect(res.status).toBe(200);
+    const moved = await res.json();
+    expect(moved.frames).toHaveLength(1);
+    expect(moved.frames[0]).toMatchObject({ id: frame.id, x: frame.x - 700, y: frame.y + 50, hand: true });
+    expect(moved.cards.find((c: { id: string }) => c.id === "D-004")).toMatchObject({ x: before.cards.x[i] - 700, y: before.cards.y[i] + 50 });
+
+    const after = await (await get("/api/canvas")).json();
+    expect(after.cards.x[after.cards.id.indexOf("D-004")]).toBe(before.cards.x[i] - 700);
+    expect(index.store.readPlacement().records).toEqual([{ kind: "frame", id: frame.id, x: frame.ax - 700, y: frame.ay + 50 }]);
+
+    // Taken back, the frame returns to where the layout puts it.
+    const back = await (await place([{ kind: "frame", id: frame.id, remove: true }], token)).json();
+    expect(back.frames[0]).toMatchObject({ x: frame.x, y: frame.y, hand: false });
+  });
+
+  it("places a card in its own frame only, and refuses what it cannot read", async () => {
+    const { token } = await (await get("/api/project")).json();
+    const data = await (await get("/api/canvas")).json();
+    const i = data.cards.id.indexOf("D-004");
+    const frame = data.frames[data.cards.frame[i]].id;
+    expect((await place([{ kind: "card", id: "D-004", frame: "docs/style.md", dx: 0, dy: 0 }], token)).status).toBe(409);
+    expect((await place([{ kind: "frame", id: "no/such.md", x: 0, y: 0 }], token)).status).toBe(409);
+    expect((await place([{ kind: "card", id: "D-004" }], token)).status).toBe(400);
+    expect((await place([], token)).status).toBe(400);
+
+    const moved = await (await place([{ kind: "card", id: "D-004", frame, dx: 30, dy: 900 }], token)).json();
+    const c = moved.cards.find((x: { id: string }) => x.id === "D-004");
+    expect(c).toMatchObject({ x: data.frames[data.cards.frame[i]].ax + 30, hand: true });
+    await place([{ kind: "card", id: "D-004", remove: true }], token);
+  });
+});

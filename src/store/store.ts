@@ -11,15 +11,17 @@
 // EPHIR_STORE, or the server's --store option, puts it elsewhere. <hash> is of
 // the project's absolute path, so two checkouts of one project keep apart.
 //
-// What it holds so far is a cache: thumbnails of the project's media, made
-// once and kept by key (cache/thumbs/). A cache can be deleted at any time and
-// is made again on demand. The owner's own data (placement, notes, hand links)
-// will sit beside it, in files of its own.
+// It holds the owner's own data, one record a line, in files sorted so they
+// diff cleanly: so far placement.jsonl, where frames and cards were put by
+// hand (src/placement.ts). Notes and hand links will sit beside it. It also
+// holds a cache: thumbnails of the project's media, made once and kept by key
+// (cache/thumbs/), which can be deleted at any time and is made again on demand.
 
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
+import { type HandRecord, parseRecord, sortRecords } from "../placement.ts";
 
 /** The folder that holds every project's store. */
 export function storeBase(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
@@ -64,15 +66,51 @@ export class Store {
   writeThumb(key: string, size: number, data: Buffer) {
     const file = this.thumbFile(key, size);
     this.ensure(join(file, ".."));
+    try {
+      this.writeWhole(file, data);
+    } catch (err) {
+      // Another request made the same thumbnail first; theirs is as good.
+      if (!existsSync(file)) throw err;
+    }
+  }
+
+  /** Writes a file whole or not at all: to a temporary file, then renamed into place. */
+  private writeWhole(file: string, data: string | Buffer) {
     const tmp = `${file}.${randomBytes(4).toString("hex")}.tmp`;
     writeFileSync(tmp, data);
     try {
       renameSync(tmp, file);
     } catch (err) {
       rmSync(tmp, { force: true });
-      // Another request made the same thumbnail first; theirs is as good.
-      if (!existsSync(file)) throw err;
+      throw err;
     }
+  }
+
+  /** Where frames and cards were put by hand, and how many lines could not be read. */
+  readPlacement(): { records: HandRecord[]; unreadable: number } {
+    const file = join(this.dir, "placement.jsonl");
+    if (!existsSync(file)) return { records: [], unreadable: 0 };
+    const records: HandRecord[] = [];
+    let unreadable = 0;
+    for (const line of readFileSync(file, "utf8").split(/\r?\n/)) {
+      if (!line.trim()) continue;
+      let record: HandRecord | null = null;
+      try {
+        record = parseRecord(JSON.parse(line));
+      } catch {
+        // counted below
+      }
+      if (record) records.push(record);
+      else unreadable++;
+    }
+    return { records: sortRecords(records), unreadable };
+  }
+
+  /** Replaces the placement file whole, sorted, one record a line. */
+  writePlacement(records: HandRecord[]) {
+    this.ensure(this.dir);
+    const text = sortRecords([...records]).map((r) => JSON.stringify(r)).join("\n");
+    this.writeWhole(join(this.dir, "placement.jsonl"), text ? `${text}\n` : "");
   }
 
   /** Deletes the cache; it is made again on demand. */

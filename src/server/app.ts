@@ -2,16 +2,18 @@
 // the project's media and their thumbnails. It binds to 127.0.0.1 and refuses
 // any request whose Host is not this machine, so a web page elsewhere cannot
 // read a project through a rebound DNS name. It never writes the project. Its
-// one write route keeps a thumbnail the page drew in ephir's own store, and it
-// must carry the token /api/project hands the page: a page on another origin
-// cannot read that answer, and a custom header cannot be sent across origins
-// without a preflight this server never grants.
+// write routes keep the owner's placement and the thumbnails the page drew in
+// ephir's own store, and each must carry the token /api/project hands the
+// page: a page on another origin cannot read that answer, and a custom header
+// cannot be sent across origins without a preflight this server never grants.
 
 import { randomBytes } from "node:crypto";
 import { type FSWatcher, existsSync, readFileSync, statSync, watch } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { extname, join, relative, isAbsolute } from "node:path";
 import { type CanvasData, canvasData } from "../canvas.ts";
+import { layoutGraph } from "../layout.ts";
+import { type HandChange, type HandRecord, applyChanges, handOf, parseChange } from "../placement.ts";
 import { type Graph, buildGraph, citations, entryPage, mediaPaths, summary } from "../graph.ts";
 import { type Manifest, loadManifest } from "../manifest.ts";
 import { Project } from "../project.ts";
@@ -46,8 +48,17 @@ export interface AppOptions {
   webDir?: string;
 }
 
-/** The largest request body the server reads: a model still. */
+/** The largest request bodies the server reads: a model still, and a batch of placement changes. */
 const MAX_BODY = 8 * 1024 * 1024;
+const MAX_PLACE_BODY = 1024 * 1024;
+const MAX_CHANGES = 5000;
+
+/** What a placement change moved: the frames it touched, every card in them, and the board's new bounds. */
+export interface Placed {
+  frames: CanvasData["frames"];
+  cards: { id: string; x: number; y: number; hand: boolean }[];
+  bounds: CanvasData["bounds"];
+}
 
 /** Holds the graph and rebuilds it from the project when asked. */
 export class Index {
@@ -62,12 +73,16 @@ export class Index {
   lastError: string | null = null;
   private watcher: FSWatcher | null = null;
   private timer: NodeJS.Timeout | null = null;
+  /** Where frames and cards were put by hand, as the store holds it. */
+  private hand: HandRecord[];
+  private handUnreadable: number;
 
   constructor(root: string, manifestFile?: string, store = new Store(root)) {
     this.project = new Project(root);
     this.manifestFile = manifestFile;
     this.store = store;
     this.thumbs = new Thumbnails(this.project, store);
+    ({ records: this.hand, unreadable: this.handUnreadable } = store.readPlacement());
     this.graph = buildGraph(this.project, this.manifest());
     this.media = mediaPaths(this.graph);
   }
@@ -76,15 +91,63 @@ export class Index {
     return loadManifest(this.project.root, this.manifestFile);
   }
 
-  private canvasCache: { graph: Graph; data: string } | null = null;
+  private canvasCache: { graph: Graph; hand: HandRecord[]; data: CanvasData; json: string } | null = null;
 
-  /** The canvas payload, laid out once per build of the graph. */
-  canvasJson(): string {
-    if (this.canvasCache?.graph !== this.graph) {
-      const data: CanvasData = canvasData(this.graph, undefined, (path) => this.thumbs.key(path));
-      this.canvasCache = { graph: this.graph, data: JSON.stringify(data) };
+  /** The canvas payload, laid out once per build of the graph and per change of placement. */
+  canvas(): CanvasData {
+    if (this.canvasCache?.graph !== this.graph || this.canvasCache.hand !== this.hand) {
+      const layout = layoutGraph(this.graph, "shelf", handOf(this.hand));
+      const data = canvasData(this.graph, layout, (path) => this.thumbs.key(path));
+      this.canvasCache = { graph: this.graph, hand: this.hand, data, json: JSON.stringify(data) };
     }
     return this.canvasCache.data;
+  }
+
+  canvasJson(): string {
+    this.canvas();
+    return this.canvasCache!.json;
+  }
+
+  /**
+   * Keeps the owner's placement changes and lays the board out again. A frame
+   * must be on the board, and a card placed in the frame it is in.
+   */
+  place(changes: HandChange[]): Placed {
+    const before = this.canvas();
+    const frameIds = new Set(before.frames.map((f) => f.id));
+    const frameOf = new Map(before.cards.id.map((id, i) => [id, before.frames[before.cards.frame[i]!]!.id]));
+    const touched = new Set<string>();
+    for (const c of changes) {
+      if (c.kind === "frame") {
+        if (!("remove" in c) && !frameIds.has(c.id)) throw new Error(`no frame ${c.id} on the board`);
+        touched.add(c.id);
+      } else {
+        const frame = frameOf.get(c.id);
+        if (!("remove" in c) && frame !== c.frame) throw new Error(`${c.id} is not in ${c.frame}`);
+        if (frame) touched.add(frame);
+      }
+    }
+    this.hand = applyChanges([...this.hand], changes);
+    this.store.writePlacement(this.hand);
+    const after = this.canvas();
+    const c = after.cards;
+    const cards: Placed["cards"] = [];
+    for (let i = 0; i < c.id.length; i++) {
+      if (touched.has(after.frames[c.frame[i]!]!.id)) cards.push({ id: c.id[i]!, x: c.x[i]!, y: c.y[i]!, hand: c.hand[i] === 1 });
+    }
+    return { frames: after.frames.filter((f) => touched.has(f.id)), cards, bounds: after.bounds };
+  }
+
+  /** Placement records that no longer find their frame or card, and lines the store could not read. */
+  placementProblems(): string[] {
+    const data = this.canvas();
+    const frames = new Set(data.frames.map((f) => f.id));
+    const cards = new Set(data.cards.id.filter((_, i) => data.cards.hand[i] === 1));
+    const lost = this.hand.filter((r) => (r.kind === "frame" ? !frames.has(r.id) : !cards.has(r.id))).length;
+    const problems: string[] = [];
+    if (lost) problems.push(`${lost} hand placement${lost === 1 ? "" : "s"} name a frame or card no longer where it was placed; kept in case it returns`);
+    if (this.handUnreadable) problems.push(`${this.handUnreadable} line${this.handUnreadable === 1 ? "" : "s"} of the store's placement.jsonl could not be read and ${this.handUnreadable === 1 ? "was" : "were"} left out`);
+    return problems;
   }
 
   rebuild() {
@@ -127,6 +190,7 @@ export function makeHandler(index: Index, options: AppOptions, port: () => numbe
     const url = new URL(req.url ?? "/", `http://${host}`);
     const path = decodeURIComponent(url.pathname);
     if (req.method === "POST" && path === "/api/thumb") return void keepStill(index, url, req, res);
+    if (req.method === "POST" && path === "/api/place") return void place(index, req, res);
     if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, "text/plain", "read-only\n");
 
     if (path === "/api/project") return json(res, projectInfo(index));
@@ -156,7 +220,11 @@ function projectInfo(index: Index) {
     counts,
     links: index.graph.links.length,
     unresolved: index.graph.links.filter((l) => !l.resolved).length,
-    problems: index.lastError ? [`the last rebuild failed, showing the one before: ${index.lastError}`, ...index.graph.problems] : index.graph.problems,
+    problems: [
+      ...(index.lastError ? [`the last rebuild failed, showing the one before: ${index.lastError}`] : []),
+      ...index.graph.problems,
+      ...index.placementProblems(),
+    ],
     idPatterns: index.graph.idPatterns,
     token: index.token,
   };
@@ -182,6 +250,28 @@ async function thumb(index: Index, rest: string, v: string | null, res: ServerRe
     res.end(got.data);
   } catch (err) {
     json(res, { error: (err as Error).message }, 500);
+  }
+}
+
+/** `POST /api/place` with `{ changes: [...] }`: keeps placement changes and answers what moved. */
+async function place(index: Index, req: IncomingMessage, res: ServerResponse) {
+  if (req.headers["x-ephir-token"] !== index.token) return json(res, { error: "no token" }, 403);
+  let changes: HandChange[];
+  try {
+    const body = JSON.parse((await readBody(req, MAX_PLACE_BODY)).toString("utf8")) as { changes?: unknown };
+    if (!Array.isArray(body.changes) || body.changes.length === 0 || body.changes.length > MAX_CHANGES) throw new Error(`changes must be a list of 1 to ${MAX_CHANGES}`);
+    changes = body.changes.map((c, i) => {
+      const change = parseChange(c);
+      if (!change) throw new Error(`change ${i + 1} is not a frame or card placement`);
+      return change;
+    });
+  } catch (err) {
+    return json(res, { error: (err as Error).message }, 400);
+  }
+  try {
+    json(res, index.place(changes));
+  } catch (err) {
+    json(res, { error: (err as Error).message }, 409);
   }
 }
 

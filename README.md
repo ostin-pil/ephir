@@ -20,8 +20,10 @@ display's refresh rate. Select a card to see its links and open it in the
 inspector; Ctrl/Cmd+K finds any entry and flies to it. The same entries are a
 sortable table and a wall of pictures, with one shared filter and selection,
 and each entry has a full page with its text, pictures, turning 3D models and
-every link with the line it was read from. The store (hand placement, notes),
-the trace and the timeline come next.
+every link with the line it was read from. Press T on a card to trace it: the
+chain back to what it came from and forward to what it led to lights up on the
+canvas and narrows the table and the pictures. The store (hand placement,
+notes) and the timeline come next.
 
 ## Running it
 

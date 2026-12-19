@@ -127,6 +127,17 @@ filter, so a card, a row and a tile are the same entry.
    entries with pictures as a wall. Filtering one filters all.
 5. **The trace.** From any entry, the chain back to the inspirations it comes
    from and forward to the assets it shaped, drawn on the canvas as a lit path.
+   Every relation points from the later thing to the earlier, so the trace
+   walks links out of the entry to go back and links into it to go forward,
+   and never turns round: a ruling that takes from the same inspiration is a
+   sibling, not part of the trace. A tag or a ledger field names lineage
+   outright and is always followed. A bare mention is followed from the entry
+   itself, and after that only along the order inspiration, ruling, brief,
+   asset; a section or a session it reaches ends the walk there. Following
+   every mention lit as much as 70% of the 10,000-entry scale demo from one
+   ruling; with the rule the largest trace there is 337 entries (a maker and
+   everything it made) and the median is 6. The trace narrows the table and
+   the pictures as a filter does, and shows in the filter bar until cleared.
 6. **The timeline.** Rulings, sessions, assets and commits by date, in lanes by
    kind, with a ruling's status changes along it.
 
@@ -198,7 +209,7 @@ The first:
    session 1.
 3. **The store:** hand placement on the canvas first, then notes, hand links
    and saved views.
-4. **The trace,** lit on the canvas.
+4. **The trace,** lit on the canvas. Done in session 3.
 5. **The timeline,** with git and session logs.
 6. **The extension API, then hubs.**
 

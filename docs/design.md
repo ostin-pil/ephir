@@ -103,7 +103,9 @@ What it holds:
 Every write goes through one store module, which is the only code that opens a
 file for writing. A test walks every other module and fails if one does.
 
-Built so far (session 2): `src/store/store.ts` finds the folder (`%LOCALAPPDATA%\ephir\<project>-<hash>\` and its macOS and XDG equivalents, or `--store`), and its first contents are a cache: thumbnails of the project's media at 64 and 256 px, kept by a key of the file's path, size and modification time. The server makes picture thumbnails with sharp. A model's still is drawn by the page, in a worker, and sent to `POST /api/thumb`, the server's first write route, which needs the token `/api/project` hands the page. The cache is not under git and can be deleted at any time; the owner's own data, when it comes, will be.
+Built so far (session 2): `src/store/store.ts` finds the folder (`%LOCALAPPDATA%\ephir\<project>-<hash>\` and its macOS and XDG equivalents, or `--store`), and its first contents are a cache: thumbnails of the project's media at 64 and 256 px, kept by a key of the file's path, size and modification time. The server makes picture thumbnails with sharp. A model's still is drawn by the page, in a worker, and sent to `POST /api/thumb`, the server's first write route, which needs the token `/api/project` hands the page. The cache is not under git and can be deleted at any time.
+
+Hand placement is the store's first data of the owner's own: `placement.jsonl`, one record per frame or card placed by hand, sorted, rewritten whole on each change. A frame's record is where its anchor sits; a card's is its offset from its frame's anchor, so it follows the frame, and it counts only while the card is still in that frame. The layout applies the records over its own and grows a frame to hold a card dragged out of it (`src/placement.ts`). Records whose frame or card has gone are kept, in case it returns, and counted in the project's problems. The page sends changes to `POST /api/place`, with the token, and draws the frames the server answers with. The store is not a git repository yet.
 
 ## The core views
 
@@ -203,8 +205,8 @@ The first:
    session 1.
 2. **The canvas, the inspector, the table and the pictures.** Done in
    session 1.
-3. **The store:** hand placement on the canvas first, then notes, hand links
-   and saved views.
+3. **The store:** hand placement on the canvas, done in session 2; then
+   notes, hand links and saved views.
 4. **The trace,** lit on the canvas.
 5. **The timeline,** with git and session logs.
 6. **The extension API, then hubs.**

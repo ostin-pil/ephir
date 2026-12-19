@@ -201,6 +201,22 @@ register(
   { id: "trace-clear", label: "Clear the trace", keys: [], run: () => store.setTrace(null), when: () => store.trace !== null },
   { id: "open", label: "Open the selected entry's page", keys: ["enter"], run: () => openId(data.cards.id[store.selected!]!), when: () => onWorkspace() && store.selected !== null },
   { id: "filter", label: "Filter by title or ID", keys: ["mod+f"], run: () => filterInput.focus(), when: onWorkspace },
+  { id: "undo", label: "Undo the last move", keys: ["mod+z"], run: () => canvas.undo(), when: () => onWorkspace() && current === "canvas" },
+  { id: "redo", label: "Redo the move undone", keys: ["mod+shift+z", "mod+y"], run: () => canvas.redo(), when: () => onWorkspace() && current === "canvas" },
+  {
+    id: "unplace-card",
+    label: "Put the selected card back where the layout puts it",
+    keys: [],
+    run: () => canvas.unplaceCard(store.selected!),
+    when: () => onWorkspace() && store.selected !== null && canvas.placed(store.selected).card,
+  },
+  {
+    id: "unplace-frame",
+    label: "Put the selected card's frame back where the layout puts it",
+    keys: [],
+    run: () => canvas.unplaceFrame(store.selected!),
+    when: () => onWorkspace() && store.selected !== null && canvas.placed(store.selected).frame,
+  },
   {
     id: "escape",
     label: "Close, or clear the selection",

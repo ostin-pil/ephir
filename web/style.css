@@ -170,7 +170,8 @@ kbd { padding: 0 5px; border: 1px solid var(--line); border-bottom-width: 2px; b
 /* Canvas */
 
 .canvas-view { position: absolute; inset: 0; overflow: hidden; touch-action: none; user-select: none; cursor: default; }
-.canvas-view.panning { cursor: grabbing; }
+.canvas-view.panning, .canvas-view.moving, .canvas-view.space-pan.panning { cursor: grabbing; }
+.canvas-view.space-pan { cursor: grab; }
 .gl { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
 .overlay { position: absolute; inset: 0; transform-origin: 0 0; pointer-events: none; will-change: transform; }
 .overlay > * { position: absolute; left: 0; top: 0; }

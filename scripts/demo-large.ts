@@ -8,6 +8,7 @@
 import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { parseArgs } from "node:util";
+import { mothGlb } from "./moth-glb.ts";
 
 const { values } = parseArgs({
   options: { out: { type: "string", default: ".cache/demo-large" }, scale: { type: "string", default: "1" }, seed: { type: "string", default: "7" } },
@@ -53,8 +54,8 @@ const anyI = () => I(1 + int(COUNT.inspirations));
 const anyD = () => D(1 + int(COUNT.rulings));
 const anyB = () => B(1 + int(COUNT.briefs));
 
-const files = new Map<string, string>();
-const put = (path: string, text: string) => files.set(path, text);
+const files = new Map<string, string | Buffer>();
+const put = (path: string, text: string | Buffer) => files.set(path, text);
 
 // Inspirations: one register table.
 {
@@ -88,7 +89,8 @@ const put = (path: string, text: string) => files.set(path, text);
   put("docs/briefs.md", `# Briefs\n\n| ID | Brief | Status | Note |\n|---|---|---|---|\n${rows.join("\n")}\n`);
 }
 
-// Assets: SVG plates and their ledger.
+// Assets: SVG plates and their ledger, and every tenth plate a model as well,
+// so the canvas has models to show at scale.
 const assetPaths: string[] = [];
 {
   const records: string[] = [];
@@ -105,10 +107,24 @@ const assetPaths: string[] = [];
       path,
       `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 320 240" width="320" height="240"><rect width="320" height="240" fill="#f6f3ec"/><path d="M60 200 Q160 ${150 + int(30)} 270 196 Q170 222 60 200 Z" fill="${leaf}"/><path d="M160 100 C${160 - spread} 60 ${100 - spread} 70 78 108 C84 134 130 132 158 118 Z" fill="${wing}"/><path d="M160 100 C${160 + spread} 60 ${220 + spread} 70 242 108 C236 134 190 132 162 118 Z" fill="${wing}"/><path d="M158 122 C130 140 104 156 116 172 C130 184 152 158 159 132 Z" fill="${hind}"/><path d="M162 122 C190 140 216 156 204 172 C190 184 168 158 161 132 Z" fill="${hind}"/><ellipse cx="160" cy="122" rx="5" ry="30" fill="#3a2a22"/></svg>\n`,
     );
+    const paths = [path];
+    if (i % 10 === 0) {
+      const hsl = (h: number, s: number, l: number): [number, number, number] => {
+        const k = (n: number) => (n + h / 30) % 12;
+        const a = s * Math.min(l, 1 - l);
+        const f = (n: number) => l - a * Math.max(-1, Math.min(k(n) - 3, 9 - k(n), 1));
+        return [f(0), f(8), f(4)];
+      };
+      const model = `assets/models/${id}.glb`;
+      put(model, mothGlb({ name: id, forewing: hsl(hue, 0.55, 0.58), hindwing: hsl((hue + 25) % 360, 0.45, 0.48), span: 0.8 + spread / 200 }));
+      // Half of them are models alone, so a card has no picture to show.
+      if (i % 20 === 0) paths[0] = model;
+      else paths.push(model);
+    }
     const record: Record<string, unknown> = {
       id,
-      kind: "image",
-      paths: [path],
+      kind: paths[0]!.endsWith(".glb") ? "model" : "image",
+      paths,
       licence: { id: "CC0-1.0" },
       source: { adapter: "manual", derived_from: i > 1 && chance(0.3) ? `plate-${pad(1 + int(i - 1), 4)}` : null, retrieved: `2026-${pad(1 + int(12), 2)}-${pad(1 + int(28), 2)}` },
       produced_by: { tool: pick(MAKERS) },

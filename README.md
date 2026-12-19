@@ -20,10 +20,11 @@ display's refresh rate. Select a card to see its links and open it in the
 inspector; Ctrl/Cmd+K finds any entry and flies to it. The same entries are a
 sortable table and a wall of pictures, with one shared filter and selection,
 and each entry has a full page with its text, pictures, turning 3D models and
-every link with the line it was read from. Press T on a card to trace it: the
-chain back to what it came from and forward to what it led to lights up on the
-canvas and narrows the table and the pictures. The store (hand placement,
-notes) and the timeline come next.
+every link with the line it was read from.
+
+Pictures and 3D models show on the canvas too, drawn by WebGL from thumbnails that ephir makes once and keeps in its store, and the model under the pointer turns. Cards and frames can be dragged where you want them, and stay there across reloads and rebuilds. Press T on a card to trace it: the chain back to what it came from and forward to what it led to lights up on the canvas and narrows the table and the pictures. Notes and hand links in the store, and the timeline, come next.
+
+On the canvas, drag a card to move it, or a frame by its title; zoomed far out, drag anywhere in a frame. Drag the empty board, or hold Space or the middle button, to pan. Ctrl/Cmd+Z undoes a move, and the palette can put a card or its frame back where the layout puts it.
 
 ## Running it
 
@@ -45,6 +46,8 @@ about 10,000 entries and 30,000 links to `.cache/demo-large`; serve that with
 `npm run dev -- .cache/demo-large` and open `/bench.html?r=webgl` (or
 `?r=pixi`) for the renderer bench. `node scripts/bench-layout.ts` times the
 layout engines.
+
+ephir keeps what it makes (where you placed cards and frames, and thumbnails of the project's media) in a store outside the project: `%LOCALAPPDATA%\ephir` on Windows, `~/Library/Application Support/ephir` on macOS and `~/.local/share/ephir` elsewhere, one folder per project. `--store <dir>` or the `EPHIR_STORE` variable puts it somewhere else, and the server prints where it is on start. Deleting a project's `cache` folder there is safe: thumbnails are made again when needed.
 
 A project describes its sources in an `ephir.json` at its root; `demo/ephir.json`
 is an example. The demo project, Fernhollow, is made up, so the tests and

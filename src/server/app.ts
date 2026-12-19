@@ -1,9 +1,13 @@
 // The local server: answers the page's questions about the graph and hands out
-// the project's media. It binds to 127.0.0.1 and refuses any request whose Host
-// is not this machine, so a web page elsewhere cannot read a project through a
-// rebound DNS name. It has no write routes yet; when the store arrives, every
-// write will carry the token the page was served with (docs/design.md).
+// the project's media and their thumbnails. It binds to 127.0.0.1 and refuses
+// any request whose Host is not this machine, so a web page elsewhere cannot
+// read a project through a rebound DNS name. It never writes the project. Its
+// one write route keeps a thumbnail the page drew in ephir's own store, and it
+// must carry the token /api/project hands the page: a page on another origin
+// cannot read that answer, and a custom header cannot be sent across origins
+// without a preflight this server never grants.
 
+import { randomBytes } from "node:crypto";
 import { type FSWatcher, existsSync, readFileSync, statSync, watch } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { extname, join, relative, isAbsolute } from "node:path";
@@ -11,6 +15,8 @@ import { type CanvasData, canvasData } from "../canvas.ts";
 import { type Graph, buildGraph, citations, entryPage, mediaPaths, summary } from "../graph.ts";
 import { type Manifest, loadManifest } from "../manifest.ts";
 import { Project } from "../project.ts";
+import { Store } from "../store/store.ts";
+import { THUMB_SIZES, Thumbnails } from "../thumbs.ts";
 
 export const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -40,19 +46,28 @@ export interface AppOptions {
   webDir?: string;
 }
 
+/** The largest request body the server reads: a model still. */
+const MAX_BODY = 8 * 1024 * 1024;
+
 /** Holds the graph and rebuilds it from the project when asked. */
 export class Index {
   readonly project: Project;
   readonly manifestFile: string | undefined;
+  readonly store: Store;
+  readonly thumbs: Thumbnails;
+  /** Handed to the page by /api/project; every write must carry it. */
+  readonly token = randomBytes(18).toString("base64url");
   graph: Graph;
   media: Set<string>;
   lastError: string | null = null;
   private watcher: FSWatcher | null = null;
   private timer: NodeJS.Timeout | null = null;
 
-  constructor(root: string, manifestFile?: string) {
+  constructor(root: string, manifestFile?: string, store = new Store(root)) {
     this.project = new Project(root);
     this.manifestFile = manifestFile;
+    this.store = store;
+    this.thumbs = new Thumbnails(this.project, store);
     this.graph = buildGraph(this.project, this.manifest());
     this.media = mediaPaths(this.graph);
   }
@@ -66,7 +81,7 @@ export class Index {
   /** The canvas payload, laid out once per build of the graph. */
   canvasJson(): string {
     if (this.canvasCache?.graph !== this.graph) {
-      const data: CanvasData = canvasData(this.graph);
+      const data: CanvasData = canvasData(this.graph, undefined, (path) => this.thumbs.key(path));
       this.canvasCache = { graph: this.graph, data: JSON.stringify(data) };
     }
     return this.canvasCache.data;
@@ -109,10 +124,10 @@ export function makeHandler(index: Index, options: AppOptions, port: () => numbe
     const host = req.headers.host ?? "";
     const allowed = [`127.0.0.1:${port()}`, `localhost:${port()}`];
     if (!allowed.includes(host)) return send(res, 403, "text/plain", "ephir answers only on this machine\n");
-    if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, "text/plain", "read-only\n");
-
     const url = new URL(req.url ?? "/", `http://${host}`);
     const path = decodeURIComponent(url.pathname);
+    if (req.method === "POST" && path === "/api/thumb") return void keepStill(index, url, req, res);
+    if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, "text/plain", "read-only\n");
 
     if (path === "/api/project") return json(res, projectInfo(index));
     if (path === "/api/entries") return json(res, [...index.graph.entries.values()].map(summary));
@@ -123,6 +138,7 @@ export function makeHandler(index: Index, options: AppOptions, port: () => numbe
       return page ? json(res, page) : json(res, { error: "no such entry", citedBy: citations(index.graph, id) }, 404);
     }
     if (path.startsWith("/media/")) return media(index, path.slice("/media/".length), res);
+    if (path.startsWith("/thumb/")) return void thumb(index, path.slice("/thumb/".length), url.searchParams.get("v"), res);
     if (path.startsWith("/api/")) return json(res, { error: "no such route" }, 404);
 
     if (next) return next();
@@ -142,7 +158,63 @@ function projectInfo(index: Index) {
     unresolved: index.graph.links.filter((l) => !l.resolved).length,
     problems: index.lastError ? [`the last rebuild failed, showing the one before: ${index.lastError}`, ...index.graph.problems] : index.graph.problems,
     idPatterns: index.graph.idPatterns,
+    token: index.token,
   };
+}
+
+/** `/thumb/<size>/<path>?v=<key>`: a thumbnail of a media file, kept for good when the key is current. */
+async function thumb(index: Index, rest: string, v: string | null, res: ServerResponse) {
+  const slash = rest.indexOf("/");
+  const size = Number(rest.slice(0, slash));
+  const path = rest.slice(slash + 1);
+  if (!(THUMB_SIZES as readonly number[]).includes(size)) return json(res, { error: `sizes are ${THUMB_SIZES.join(", ")}` }, 404);
+  if (!index.media.has(path)) return json(res, { error: "not media" }, 404);
+  try {
+    const got = await index.thumbs.get(path, size);
+    // Not made yet, and the page should draw it: a model, or a picture sharp cannot read.
+    if ("missing" in got) return json(res, { make: got.missing === "page", reason: got.reason ?? null }, 404);
+    const current = v !== null && v === index.thumbs.key(path);
+    res.writeHead(200, {
+      "Content-Type": "image/webp",
+      "X-Content-Type-Options": "nosniff",
+      "Cache-Control": current ? "public, max-age=31536000, immutable" : "no-cache",
+    });
+    res.end(got.data);
+  } catch (err) {
+    json(res, { error: (err as Error).message }, 500);
+  }
+}
+
+/** `POST /api/thumb?path=<path>&v=<key>`: keeps a still the page drew of a model. */
+async function keepStill(index: Index, url: URL, req: IncomingMessage, res: ServerResponse) {
+  if (req.headers["x-ephir-token"] !== index.token) return json(res, { error: "no token" }, 403);
+  const path = url.searchParams.get("path") ?? "";
+  const key = url.searchParams.get("v") ?? "";
+  if (!index.media.has(path)) return json(res, { error: "not media" }, 404);
+  try {
+    const body = await readBody(req, MAX_BODY);
+    await index.thumbs.accept(path, key, body);
+    res.writeHead(204, { "Cache-Control": "no-store" });
+    res.end();
+  } catch (err) {
+    json(res, { error: (err as Error).message }, 400);
+  }
+}
+
+function readBody(req: IncomingMessage, limit: number): Promise<Buffer> {
+  return new Promise((done, fail) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    req.on("data", (chunk: Buffer) => {
+      size += chunk.length;
+      if (size > limit) {
+        fail(new Error("the body is too large"));
+        req.destroy();
+      } else chunks.push(chunk);
+    });
+    req.on("end", () => done(Buffer.concat(chunks)));
+    req.on("error", fail);
+  });
 }
 
 function media(index: Index, path: string, res: ServerResponse) {

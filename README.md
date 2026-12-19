@@ -22,7 +22,7 @@ sortable table and a wall of pictures, with one shared filter and selection,
 and each entry has a full page with its text, pictures, turning 3D models and
 every link with the line it was read from.
 
-Pictures and 3D models show on the canvas too, drawn by WebGL from thumbnails that ephir makes once and keeps in its store, and the model under the pointer turns. Cards and frames can be dragged where you want them, and stay there across reloads and rebuilds. Press T on a card to trace it: the chain back to what it came from and forward to what it led to lights up on the canvas and narrows the table and the pictures. Notes and hand links in the store, and the timeline, come next.
+Pictures and 3D models show on the canvas too, drawn by WebGL from thumbnails that ephir makes once and keeps in its store, and the model under the pointer turns. Cards and frames can be dragged where you want them, and stay there across reloads and rebuilds. Press T on a card to trace it: the chain back to what it came from and forward to what it led to lights up on the canvas and narrows the table and the pictures. Press N to write a note of your own on an entry, in Markdown, and use "Link by hand…" to join two entries the project doesn't link yet, with a relation and a reason; both are kept in ephir's store, and the trace and the canvas follow hand links like any other. The timeline comes next.
 
 On the canvas, drag a card to move it, or a frame by its title; zoomed far out, drag anywhere in a frame. Drag the empty board, or hold Space or the middle button, to pan. Ctrl/Cmd+Z undoes a move, and the palette can put a card or its frame back where the layout puts it. The layout itself holds still: a new entry goes to the foot of its frame and a new file's frame below the board, and nothing already there moves. "Lay the board out again" in the palette tidies everything into source order, keeping what you placed by hand.
 
@@ -47,7 +47,7 @@ about 10,000 entries and 30,000 links to `.cache/demo-large`; serve that with
 `?r=pixi`) for the renderer bench. `node scripts/bench-layout.ts` times the
 layout engines.
 
-ephir keeps what it makes (where you placed cards and frames, and thumbnails of the project's media) in a store outside the project: `%LOCALAPPDATA%\ephir` on Windows, `~/Library/Application Support/ephir` on macOS and `~/.local/share/ephir` elsewhere, one folder per project. `--store <dir>` or the `EPHIR_STORE` variable puts it somewhere else, and the server prints where it is on start. Deleting a project's `cache` folder there is safe: thumbnails are made again when needed.
+ephir keeps what it makes (your notes and hand links, where you placed cards and frames, and thumbnails of the project's media) in a store outside the project: `%LOCALAPPDATA%\ephir` on Windows, `~/Library/Application Support/ephir` on macOS and `~/.local/share/ephir` elsewhere, one folder per project. `--store <dir>` or the `EPHIR_STORE` variable puts it somewhere else, and the server prints where it is on start. Deleting a project's `cache` folder there is safe: thumbnails are made again when needed.
 
 A project describes its sources in an `ephir.json` at its root; `demo/ephir.json`
 is an example. The demo project, Fernhollow, is made up, so the tests and

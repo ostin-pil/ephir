@@ -57,6 +57,15 @@ describe("the canvas payload", () => {
     expect(data.kinds).toEqual(expect.arrayContaining(["inspiration", "ruling", "asset"]));
   });
 
+  it("names each card's first picture and first model, so the canvas can draw a still of a model", () => {
+    const at = (id: string) => data.cards.id.indexOf(id);
+    const model = at("fogwing-model");
+    expect(data.cards.model[model]).toBe("assets/models/fogwing.glb");
+    expect(data.cards.thumb[model]).toBeNull();
+    expect(data.cards.thumb[at("plate-01")]).toMatch(/\.svg$/);
+    expect(data.cards.model[at("D-001")]).toBeNull();
+  });
+
   it("encodes links as triples of card or frame and relation, leaving out `in`", () => {
     expect(data.links.length % 3).toBe(0);
     expect(data.relations).not.toContain("in");

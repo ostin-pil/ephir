@@ -21,6 +21,7 @@
     "dompurify": "^3.5.1",
     "flatbush": "^4.10.0",
     "marked": "^18.4.2",
+    "sharp": "^0.35.6",
     "three": "^0.187.0"
   },
   "devDependencies": {

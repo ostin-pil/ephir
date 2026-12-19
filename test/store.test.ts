@@ -65,6 +65,28 @@ describe("the store", () => {
     expect(store.readPlacement()).toEqual({ records: [], unreadable: 0 });
   });
 
+  it("keeps notes and hand links in files of their own, sorted", () => {
+    const store = new Store("/work/noted", base);
+    expect(store.readNotes()).toEqual({ records: [], unreadable: 0 });
+    expect(store.readHandLinks()).toEqual({ records: [], unreadable: 0 });
+    const at = "2026-12-19T10:00:00.000Z";
+    store.writeNotes([
+      { kind: "note", id: "I-03", text: "Line one.\nLine two.", at },
+      { kind: "note", id: "D-001", text: "Ask about the fog.", at },
+    ]);
+    store.writeHandLinks([
+      { kind: "link", from: "B2", to: "I-04", relation: "take", reason: "The wing shape.", at },
+      { kind: "link", from: "B1", to: "I-04", relation: "mentions", reason: "", at },
+    ]);
+    const notes = readFileSync(join(store.dir, "notes.jsonl"), "utf8");
+    expect(notes.split("\n")[0]).toBe(`{"kind":"note","id":"D-001","text":"Ask about the fog.","at":"${at}"}`);
+    expect(store.readNotes().records.map((n) => n.id)).toEqual(["D-001", "I-03"]);
+    expect(store.readHandLinks().records.map((l) => l.from)).toEqual(["B1", "B2"]);
+    writeFileSync(join(store.dir, "links.jsonl"), `${readFileSync(join(store.dir, "links.jsonl"), "utf8")}{"kind":"link","from":"a","to":"a","relation":"take","reason":"","at":"${at}"}\n`);
+    expect(store.readHandLinks()).toMatchObject({ unreadable: 1 });
+    expect(store.readPlacement()).toEqual({ records: [], unreadable: 0 });
+  });
+
   it("can drop its cache, which is made again on demand", () => {
     const store = new Store("/work/fernhollow", base);
     store.writeThumb("0123456789abcdef", 64, Buffer.from("x"));

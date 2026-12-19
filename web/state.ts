@@ -35,10 +35,16 @@ class Store {
     this.data = data;
     this.cardById = new Map(data.cards.id.map((id, i) => [id, i]));
     this.haystack = data.cards.id.map((id, i) => `${data.cards.title[i]!} ${id}`.toLowerCase());
-    this.touching = data.cards.id.map(() => []);
-    for (let k = 0; k < data.links.length; k += 3) {
-      const a = data.links[k]!;
-      const b = data.links[k + 1]!;
+    this.setLinks(data.links);
+  }
+
+  /** Takes the board's links anew, after a hand link was added or removed. */
+  setLinks(links: number[]) {
+    this.data.links = links;
+    this.touching = this.data.cards.id.map(() => []);
+    for (let k = 0; k < links.length; k += 3) {
+      const a = links[k]!;
+      const b = links[k + 1]!;
       if (a >= 0) this.touching[a]!.push(k);
       if (b >= 0) this.touching[b]!.push(k);
     }

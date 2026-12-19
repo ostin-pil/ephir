@@ -12,9 +12,10 @@
 // the project's absolute path, so two checkouts of one project keep apart.
 //
 // It holds the owner's own data, one record a line, in files sorted so they
-// diff cleanly: so far placement.jsonl, where frames and cards were put by
-// hand (src/placement.ts). Notes and hand links will sit beside it. Next to
-// that is layout.jsonl, where the automatic layout put everything the last
+// diff cleanly: placement.jsonl, where frames and cards were put by hand
+// (src/placement.ts), and notes.jsonl and links.jsonl, the owner's notes on
+// entries and the links they added by hand (src/annotations.ts). Next to
+// those is layout.jsonl, where the automatic layout put everything the last
 // time, so it stays put as the project grows (src/layout.ts). It also holds a
 // cache: thumbnails of the project's media, made once and kept by key
 // (cache/thumbs/), which can be deleted at any time and is made again on demand.
@@ -23,6 +24,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
+import { type HandLinkRecord, type NoteRecord, parseHandLink, parseNote, sortHandLinks, sortNotes } from "../annotations.ts";
 import { type LaidRecord, parseLaid } from "../layout.ts";
 import { type HandRecord, parseRecord, sortRecords } from "../placement.ts";
 
@@ -91,25 +93,43 @@ export class Store {
 
   /** Where frames and cards were put by hand, and how many lines could not be read. */
   readPlacement(): { records: HandRecord[]; unreadable: number } {
-    return this.readRecords("placement.jsonl", parseRecord);
+    return this.readRecords("placement.jsonl", parseRecord, sortRecords);
   }
 
   /** Replaces the placement file whole, sorted, one record a line. */
   writePlacement(records: HandRecord[]) {
-    this.writeRecords("placement.jsonl", records);
+    this.writeRecords("placement.jsonl", sortRecords([...records]));
   }
 
   /** Where the automatic layout put frames and cards the last time, and how many lines could not be read. */
   readLayout(): { records: LaidRecord[]; unreadable: number } {
-    return this.readRecords("layout.jsonl", parseLaid);
+    return this.readRecords("layout.jsonl", parseLaid, sortRecords);
   }
 
   /** Replaces the layout file whole, sorted, one record a line. */
   writeLayout(records: LaidRecord[]) {
-    this.writeRecords("layout.jsonl", records);
+    this.writeRecords("layout.jsonl", sortRecords([...records]));
   }
 
-  private readRecords<T extends { kind: "frame" | "card"; id: string }>(name: string, parse: (value: unknown) => T | null): { records: T[]; unreadable: number } {
+  /** The owner's notes, one per entry, and how many lines could not be read. */
+  readNotes(): { records: NoteRecord[]; unreadable: number } {
+    return this.readRecords("notes.jsonl", parseNote, sortNotes);
+  }
+
+  writeNotes(records: NoteRecord[]) {
+    this.writeRecords("notes.jsonl", sortNotes([...records]));
+  }
+
+  /** The links the owner added by hand, and how many lines could not be read. */
+  readHandLinks(): { records: HandLinkRecord[]; unreadable: number } {
+    return this.readRecords("links.jsonl", parseHandLink, sortHandLinks);
+  }
+
+  writeHandLinks(records: HandLinkRecord[]) {
+    this.writeRecords("links.jsonl", sortHandLinks([...records]));
+  }
+
+  private readRecords<T>(name: string, parse: (value: unknown) => T | null, sort: (records: T[]) => T[]): { records: T[]; unreadable: number } {
     const file = join(this.dir, name);
     if (!existsSync(file)) return { records: [], unreadable: 0 };
     const records: T[] = [];
@@ -125,12 +145,13 @@ export class Store {
       if (record) records.push(record);
       else unreadable++;
     }
-    return { records: sortRecords(records), unreadable };
+    return { records: sort(records), unreadable };
   }
 
-  private writeRecords(name: string, records: { kind: "frame" | "card"; id: string }[]) {
+  /** Replaces a record file whole, one record a line, in the order given. */
+  private writeRecords(name: string, records: unknown[]) {
     this.ensure(this.dir);
-    const text = sortRecords([...records]).map((r) => JSON.stringify(r)).join("\n");
+    const text = records.map((r) => JSON.stringify(r)).join("\n");
     this.writeWhole(join(this.dir, name), text ? `${text}\n` : "");
   }
 

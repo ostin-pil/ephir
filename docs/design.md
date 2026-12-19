@@ -109,6 +109,8 @@ Hand placement is the store's first data of the owner's own: `placement.jsonl`, 
 
 The automatic layout is kept too, so the board holds still as the project grows (session 4): `layout.jsonl` records where the layout put each frame, before any hand placement, and its size then, and for each card the column it sits in and its order there. The layout starts from those records. A new card goes to the foot of its frame's shortest column, and a frame that has grown enough gains a column on its right; a new frame goes on a shelf below everything on the board, including frames moved by hand and the places of frames that have gone. Nothing already laid moves. Records of a frame or card that has gone are kept, so a file that comes back after a branch switch gets its old place. The server writes the file whenever what it laid changes, and the palette's "Lay the board out again" (`POST /api/relayout`, with the token) forgets it and lays everything out fresh, keeping hand placement. Frames that grow can come to overlap a neighbour, as hand-placed ones can; nothing nudges them apart.
 
+Notes and hand links came next (session 5, `src/annotations.ts`). `notes.jsonl` holds one note per entry, in Markdown, with the time it was last written; a blank note removes the record. `links.jsonl` holds each hand link's two ends, its relation (a short lower-case word, never `in`) and its reason, one record per ends and relation, so setting a link again replaces its reason. The server lays hand links over the graph it read from the project as links with the origin `store` and no evidence (`withHandLinks` in `src/graph.ts`), so the trace and the canvas follow them like any other, and lays them over again after every rebuild. The entry page and the inspector show them apart from links read from a source, under "Linked by hand", each with its reason, and the note sits beside them. `POST /api/note` and `POST /api/link` keep them, with the token; the second answers the board's new links, so the canvas redraws without loading again. A new hand link must join two entries the project defines. A note or hand link whose entry has gone is kept, in case it returns, and counted in the project's problems; a hand link whose source has gone is left off the graph, and one whose target has gone shows as unresolved. The app does not yet offer a hand link as a tag for a session to write.
+
 ## The core views
 
 **The canvas comes first.** The owner asked for a Miro-like board as the main
@@ -218,8 +220,9 @@ The first:
    session 1.
 2. **The canvas, the inspector, the table and the pictures.** Done in
    session 1.
-3. **The store:** hand placement on the canvas, done in session 2; then
-   notes, hand links and saved views.
+3. **The store:** hand placement on the canvas, done in session 2; notes
+   and hand links, done in session 5; then saved views and traces, and the
+   store as a git repository.
 4. **The trace,** lit on the canvas. Done in session 3.
 5. **The timeline,** with git and session logs.
 6. **The extension API, then hubs.**

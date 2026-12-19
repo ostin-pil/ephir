@@ -51,7 +51,20 @@ export interface LedgerSource extends SourceBase {
   adapter: "klin-ledger";
 }
 
-export type SourceConfig = MarkdownSource | RegisterSource | DecisionLogSource | LedgerSource;
+export interface SessionLogSource extends SourceBase {
+  adapter: "session-log";
+}
+
+/** git's history of the project. `paths`, when given, narrows it to those folders or files. */
+export interface GitSource extends Partial<SourceBase> {
+  adapter: "git";
+  /** The newest commits read. Default: 2000. */
+  limit?: number;
+  /** How many commits back the timeline reads each register and decision log, for its status changes. Default: 500. */
+  historyLimit?: number;
+}
+
+export type SourceConfig = MarkdownSource | RegisterSource | DecisionLogSource | LedgerSource | SessionLogSource | GitSource;
 
 export interface Manifest {
   name: string;
@@ -87,7 +100,7 @@ export const DEFAULT_STATUSES = [
 
 export class ManifestError extends Error {}
 
-const ADAPTERS = new Set(["markdown", "register", "decision-log", "klin-ledger"]);
+const ADAPTERS = new Set(["markdown", "register", "decision-log", "klin-ledger", "session-log", "git"]);
 
 /** Read `ephir.json` from a project root and fill in the defaults. */
 export function loadManifest(root: string, file = join(root, MANIFEST_FILE)): Manifest {
@@ -112,8 +125,15 @@ export function parseManifest(raw: unknown, file = MANIFEST_FILE): Manifest {
     if (!ADAPTERS.has(source.adapter as string)) {
       throw new ManifestError(`${where}: unknown adapter ${JSON.stringify(source.adapter)}`);
     }
-    if (!Array.isArray(source.paths) || source.paths.length === 0) {
+    const pathsOptional = source.adapter === "git" && source.paths === undefined;
+    if (!pathsOptional && (!Array.isArray(source.paths) || source.paths.length === 0)) {
       throw new ManifestError(`${where}: "paths" must be a non-empty list`);
+    }
+    if (source.adapter === "git") {
+      for (const key of ["limit", "historyLimit"]) {
+        const v = source[key];
+        if (v !== undefined && !(Number.isInteger(v) && (v as number) > 0)) throw new ManifestError(`${where}: "${key}" must be a whole number above 0`);
+      }
     }
     if (source.adapter === "register" || source.adapter === "decision-log") {
       if (typeof source.id !== "string") throw new ManifestError(`${where}: "id" pattern is required`);

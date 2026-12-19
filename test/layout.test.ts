@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { canvasData } from "../src/canvas.ts";
 import { type Graph, buildGraph } from "../src/graph.ts";
-import { type Box, GROUP_GAP, type Layout, layoutGraph, parseLaid } from "../src/layout.ts";
+import { type Box, GROUP_GAP, type Layout, OFF_BOARD, layoutGraph, parseLaid } from "../src/layout.ts";
 import { loadManifest } from "../src/manifest.ts";
 import { handOf } from "../src/placement.ts";
 import { Project } from "../src/project.ts";
@@ -19,12 +19,21 @@ describe("the grouped layout", () => {
     expect(layoutGraph(build())).toEqual(layout);
   });
 
-  it("makes each page a frame and puts every other entry on a card", () => {
+  it("makes each page a frame and puts every other entry on a card, but commits", () => {
     const frames = new Set(layout.frames.map((f) => f.id));
     expect(frames).toContain("docs/decisions.md");
     expect(frames).toContain("docs/style.md");
     const cards = new Set(layout.cards.map((c) => c.id));
-    for (const id of graph.entries.keys()) expect(cards.has(id) !== frames.has(id)).toBe(true);
+    for (const [id, e] of graph.entries) {
+      if (OFF_BOARD.has(e.kind)) expect(cards.has(id) || frames.has(id)).toBe(false);
+      else expect(cards.has(id) !== frames.has(id)).toBe(true);
+    }
+  });
+
+  it("puts a folder's session logs in one frame of their own", () => {
+    const frame = layout.frames.find((f) => f.id === "sessions/")!;
+    expect(frame.members).toBe(3);
+    expect(frame.entry).toBeNull();
   });
 
   it("keeps a frame's cards in source order and inside the frame", () => {

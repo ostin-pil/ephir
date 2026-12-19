@@ -17,10 +17,12 @@ import { type CanvasData, canvasData } from "../canvas.ts";
 import { type LaidRecord, layoutGraph } from "../layout.ts";
 import { type HandChange, type HandRecord, applyChanges, handOf, parseChange } from "../placement.ts";
 import { type Graph, buildGraph, citations, entryPage, mediaPaths, summary } from "../graph.ts";
+import { History } from "../history.ts";
 import { type Manifest, loadManifest } from "../manifest.ts";
 import { Project } from "../project.ts";
 import { Store } from "../store/store.ts";
 import { THUMB_SIZES, Thumbnails } from "../thumbs.ts";
+import { type TimelineData, timeline } from "../timeline.ts";
 import { trace } from "../trace.ts";
 
 export const TYPES: Record<string, string> = {
@@ -85,12 +87,16 @@ export class Index {
   private laidUnreadable: number;
   /** Why the layout could not be kept, when it could not. */
   private laidError: string | null = null;
+  /** Each register and decision log's versions in git, parsed once. */
+  private readonly history: History;
+  private timelineCache: { graph: Graph; json: string } | null = null;
 
   constructor(root: string, manifestFile?: string, store = new Store(root)) {
     this.project = new Project(root);
     this.manifestFile = manifestFile;
     this.store = store;
     this.thumbs = new Thumbnails(this.project, store);
+    this.history = new History(this.project);
     ({ records: this.hand, unreadable: this.handUnreadable } = store.readPlacement());
     ({ records: this.laid, unreadable: this.laidUnreadable } = store.readLayout());
     this.laidText = JSON.stringify(this.laid);
@@ -130,6 +136,21 @@ export class Index {
       this.canvasCache = { graph: this.graph, hand: this.hand, laid: this.laid, data, json: JSON.stringify(data) };
     }
     return this.canvasCache!.data;
+  }
+
+  /** The timeline, worked out once per build of the graph. Reading the pages' history is the slow part, and it is kept. */
+  timeline(): TimelineData {
+    return JSON.parse(this.timelineJson()) as TimelineData;
+  }
+
+  timelineJson(): string {
+    if (this.timelineCache?.graph !== this.graph) {
+      const manifest = this.manifest();
+      const { changes, problems } = this.history.changes(this.graph, manifest);
+      const git = manifest.sources.some((s) => s.adapter === "git");
+      this.timelineCache = { graph: this.graph, json: JSON.stringify(timeline(this.graph, changes, git, problems)) };
+    }
+    return this.timelineCache.json;
   }
 
   /** Forgets where the layout put things and lays the board out fresh. Hand placement stays. */
@@ -203,7 +224,9 @@ export class Index {
   watch(onRebuild?: () => void) {
     this.watcher = watch(this.project.root, { recursive: true }, (_event, name) => {
       const path = String(name ?? "").replaceAll("\\", "/");
-      if (/(^|\/)(\.git|node_modules)(\/|$)/.test(path) || path.startsWith(".claude/worktrees/")) return;
+      // A commit or a checkout writes .git/logs/HEAD; the rest of .git is git's business.
+      const commit = path === ".git/logs/HEAD";
+      if (!commit && (/(^|\/)(\.git|node_modules)(\/|$)/.test(path) || path.startsWith(".claude/worktrees/"))) return;
       if (this.timer) clearTimeout(this.timer);
       this.timer = setTimeout(() => {
         this.rebuild();
@@ -235,6 +258,7 @@ export function makeHandler(index: Index, options: AppOptions, port: () => numbe
     if (path === "/api/project") return json(res, projectInfo(index));
     if (path === "/api/entries") return json(res, [...index.graph.entries.values()].map(summary));
     if (path === "/api/canvas") return send(res, 200, "application/json; charset=utf-8", index.canvasJson());
+    if (path === "/api/timeline") return send(res, 200, "application/json; charset=utf-8", index.timelineJson());
     if (path === "/api/entry") {
       const id = url.searchParams.get("id") ?? "";
       const page = entryPage(index.graph, id);

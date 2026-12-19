@@ -12,6 +12,7 @@
 // wins (src/placement.ts).
 
 import { forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY } from "d3-force";
+import { posix } from "node:path";
 import type { Graph } from "./graph.ts";
 import type { Entry } from "./model.ts";
 import { HEADER, type Hand, PAD, coordinate, frameBox, name, sortRecords } from "./placement.ts";
@@ -92,9 +93,19 @@ export function parseLaid(value: unknown): LaidRecord | null {
 export type Placement = "shelf" | "force";
 
 const LOOSE = "(loose files)";
+const SESSIONS = "(sessions)";
 
-/** The frame an entry belongs on: the file it was read from. */
-export function groupOf(entry: Entry, graph: Graph): string {
+/** Kinds kept off the board. A project's commits number in the thousands; the timeline shows them. */
+export const OFF_BOARD = new Set(["commit"]);
+
+/**
+ * The frame an entry belongs on: the file it was read from, or for a session
+ * its log's folder, since a session log is one entry a file. Null for an
+ * entry kept off the board.
+ */
+export function groupOf(entry: Entry, graph: Graph): string | null {
+  if (OFF_BOARD.has(entry.kind)) return null;
+  if (entry.kind === "session") return posix.dirname(entry.origin.file) === "." ? SESSIONS : `${posix.dirname(entry.origin.file)}/`;
   if (entry.kind === "file") {
     // A page is its own frame; a file nothing was read from is loose.
     return graph.entries.has(entry.id) && hasMembers(entry.id, graph) ? entry.id : LOOSE;
@@ -107,7 +118,7 @@ function hasMembers(file: string, graph: Graph): boolean {
   let files = memberCache.get(graph);
   if (!files) {
     files = new Set();
-    for (const e of graph.entries.values()) if (e.kind !== "file") files.add(e.origin.file);
+    for (const e of graph.entries.values()) if (e.kind !== "file" && e.kind !== "session" && !OFF_BOARD.has(e.kind)) files.add(e.origin.file);
     memberCache.set(graph, files);
   }
   return files.has(file);
@@ -169,7 +180,7 @@ export function layoutGraph(graph: Graph, placement: Placement = "shelf", hand: 
   const groups = new Map<string, Entry[]>();
   for (const entry of graph.entries.values()) {
     const g = groupOf(entry, graph);
-    if (g === entry.id) continue; // a page is its frame, not a card in it
+    if (g === null || g === entry.id) continue; // off the board, or a page that is its frame and not a card in it
     const list = groups.get(g);
     if (list) list.push(entry);
     else groups.set(g, [entry]);
@@ -304,7 +315,10 @@ function placeByForce(frames: Frame[], graph: Graph) {
   placeOnShelves(frames);
   const index = new Map(frames.map((f, i) => [f.id, i]));
   const groupOfEntry = new Map<string, string>();
-  for (const e of graph.entries.values()) groupOfEntry.set(e.id, groupOf(e, graph));
+  for (const e of graph.entries.values()) {
+    const g = groupOf(e, graph);
+    if (g !== null) groupOfEntry.set(e.id, g);
+  }
   const weights = new Map<string, number>();
   for (const l of graph.links) {
     if (!l.resolved) continue;

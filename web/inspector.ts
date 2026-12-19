@@ -1,0 +1,103 @@
+// The inspector: one docked panel beside the canvas or table, showing the
+// selected entry. It never opens on hover. Links in it select their target
+// and fly to it when the target is on the board, and open its page otherwise.
+
+import type { EntryPage, LinkView } from "../src/graph.ts";
+import { textBlock } from "./entry-page.ts";
+import { RELATIONS, RELATION_ORDER, entryHref, getJson, h, kindIcon, mediaUrl, rank, statusPill, subtitle } from "./site.ts";
+
+export interface Inspector {
+  element: HTMLElement;
+  show(id: string | null): void;
+  current(): string | null;
+}
+
+export function createInspector(opts: { onGo: (id: string) => boolean; onOpen: (id: string) => void; onClose: () => void }): Inspector {
+  const body = h("div", { class: "inspector-body" });
+  const close = h("button", { class: "tool inspector-close", type: "button", title: "Close (Esc)", "aria-label": "Close" }, "×");
+  const element = h("aside", { class: "inspector", "aria-label": "Selected entry", hidden: "" }, close, body);
+  close.addEventListener("click", () => opts.onClose());
+  let shown: string | null = null;
+  let ticket = 0;
+
+  // Entry links inside the panel select on the board rather than leave it.
+  element.addEventListener("click", (e) => {
+    const a = (e.target as HTMLElement).closest("a[href^='#/e/']");
+    if (!a || e.ctrlKey || e.metaKey) return;
+    const id = decodeURIComponent(a.getAttribute("href")!.slice(4));
+    if (opts.onGo(id)) e.preventDefault();
+  });
+
+  async function render(id: string) {
+    const mine = ++ticket;
+    const page = await getJson<EntryPage | { error: string }>(`/api/entry?id=${encodeURIComponent(id)}`);
+    if (mine !== ticket) return; // a later selection won
+    if ("error" in page) {
+      body.replaceChildren(h("p", { class: "empty" }, `Nothing defines ${id}.`));
+      return;
+    }
+    const { entry, links } = page;
+    const open = h("button", { class: "button primary", type: "button", title: "Open the full page (Enter)" }, "Open page");
+    open.addEventListener("click", () => opts.onOpen(entry.id));
+    const sub = subtitle(entry);
+    const image = entry.media.find((m) => m.type === "image");
+    const model = entry.media.find((m) => m.type === "model");
+
+    const groups = new Map<string, LinkView[]>();
+    for (const l of links) {
+      if (l.relation === "in" && l.direction === "in") continue; // a frame's contents are on the board
+      const key = `${l.direction}:${l.relation}`;
+      groups.set(key, [...(groups.get(key) ?? []), l]);
+    }
+    const order = (key: string) => {
+      const [dir, rel] = key.split(":") as [string, string];
+      return (dir === "out" ? 0 : 100) + rank(RELATION_ORDER, rel);
+    };
+
+    const parts: (Node | string | null)[] = [
+      h("div", { class: "insp-tags" }, kindIcon(entry.kind), h("span", { class: "insp-kind" }, entry.kind), statusPill(entry.status), entry.date ? h("span", { class: "date" }, entry.date) : null),
+      h("h2", { class: "insp-title" }, entry.title),
+      sub ? h("p", { class: "insp-sub" }, h("code", {}, sub)) : null,
+      image ? h("img", { class: "insp-image", src: mediaUrl(image.path), alt: image.alt ?? "" }) : null,
+      model ? h("p", { class: "insp-note" }, "Has a 3D model: open the page to turn it.") : null,
+      entry.text ? h("div", { class: "insp-text" }, textBlock(entry)) : null,
+      h("div", { class: "insp-actions" }, open),
+      ...[...groups.keys()]
+        .sort((a, b) => order(a) - order(b))
+        .map((key) => {
+          const list = groups.get(key)!;
+          const { direction, relation } = list[0]!;
+          const label = RELATIONS[relation]?.[direction === "out" ? 0 : 1] ?? relation;
+          return h("section", { class: "insp-rel" },
+            h("h3", {}, label, h("span", { class: "count" }, String(list.length))),
+            h("ul", {},
+              ...list.slice(0, 40).map((l) => {
+                const o = l.other;
+                if ("missing" in o) return h("li", {}, h("a", { href: entryHref(o.id), class: "unresolved" }, o.id));
+                const where = subtitle(o);
+                return h("li", {}, h("a", { href: entryHref(o.id), title: o.title }, kindIcon(o.kind), h("span", {}, o.title), where ? h("small", {}, where) : null));
+              }),
+              list.length > 40 ? h("li", { class: "more-note" }, `and ${list.length - 40} more on the page`) : null,
+            ),
+          );
+        }),
+    ];
+    body.replaceChildren(...parts.filter((p): p is Node | string => p !== null));
+    body.scrollTop = 0;
+  }
+
+  return {
+    element,
+    show(id) {
+      shown = id;
+      if (!id) {
+        element.hidden = true;
+        ticket++;
+        return;
+      }
+      element.hidden = false;
+      void render(id);
+    },
+    current: () => shown,
+  };
+}

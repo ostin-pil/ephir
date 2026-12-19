@@ -8,7 +8,7 @@ import { describe, expect, it } from "vitest";
 
 const ROOT = join(import.meta.dirname, "..");
 const WRITES =
-  /\b(?:writeFile|writeFileSync|appendFile|appendFileSync|createWriteStream|mkdir|mkdirSync|mkdtemp|rm|rmSync|rmdir|unlink|unlinkSync|rename|renameSync|copyFile|copyFileSync|cp|cpSync|truncate|truncateSync|symlink|link|chmod|utimes)\s*\(|\bopen(?:Sync)?\s*\([^)]*["'`](?:w|a|r\+)/;
+  /\b(?:writeFile|writeFileSync|appendFile|appendFileSync|createWriteStream|mkdir|mkdirSync|mkdtemp|rm|rmSync|rmdir|unlink|unlinkSync|rename|renameSync|copyFile|copyFileSync|cp|cpSync|truncate|truncateSync|symlink|link|chmod|utimes)\(|\bopen(?:Sync)?\s*\([^)]*["'`](?:w|a|r\+)/;
 
 describe("read-only", () => {
   const modules = globSync(["src/**/*.ts", "web/**/*.ts"], { cwd: ROOT }).map((p) => p.replaceAll("\\", "/"));
@@ -34,5 +34,7 @@ describe("read-only", () => {
     expect(WRITES.test(`fs.writeFileSync("x", data)`)).toBe(true);
     expect(WRITES.test(`openSync(path, "w")`)).toBe(true);
     expect(WRITES.test(`readFileSync(path, "utf8")`)).toBe(false);
+    // Prose that happens to contain a name is not a call.
+    expect(WRITES.test(`title: "Show every link (L)"`)).toBe(false);
   });
 });

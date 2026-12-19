@@ -232,7 +232,16 @@ kbd { padding: 0 5px; border: 1px solid var(--line); border-bottom-width: 2px; b
 
 /* Table */
 
-.table-view, .grid-view { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--panel); }
+.table-view, .grid-view, .timeline-view { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--panel); }
+.tl-plot { position: relative; flex: 1; min-height: 0; overflow: hidden; }
+.tl-canvas { position: absolute; inset: 0; touch-action: none; user-select: none; }
+.timeline-view.panning .tl-canvas { cursor: grabbing; }
+.tl-tip { position: absolute; z-index: 2; max-width: 340px; padding: 8px 10px; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); font-size: 12.5px; pointer-events: none; }
+.tl-tip-head { display: flex; align-items: center; gap: 6px; }
+.tl-tip-title { font-weight: 600; margin: 2px 0; }
+.tl-tip .muted { color: var(--muted); }
+.tl-changes { margin: 6px 0 0; padding-left: 18px; }
+.tl-changes code { color: var(--muted); }
 .table-top { padding: 8px 14px; color: var(--muted); font-size: 12.5px; border-bottom: 1px solid var(--line); }
 .thead, .trow { display: grid; align-items: center; column-gap: 12px; padding: 0 14px; }
 .thead { border-bottom: 1px solid var(--line); background: var(--panel-2); }

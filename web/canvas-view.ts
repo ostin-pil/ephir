@@ -7,12 +7,20 @@
 // and the model under the pointer turns. While the camera moves the overlay
 // only follows by one CSS transform; it is rebuilt when the camera settles. Links are drawn for the
 // selected or hovered card only, unless all are asked for.
+//
+// Cards and frames can be dragged. A card moves when it is big enough to grab;
+// a frame by its title, or anywhere in it once its cards are specks; empty
+// board, Space+drag and the middle button pan. A move is drawn as it happens,
+// then sent to the server, which keeps it in the store and answers with the
+// frame as it now lays out (src/placement.ts). Every move can be undone.
 
 import Flatbush from "flatbush";
 import type { CanvasData } from "../src/canvas.ts";
 import { type Camera, GLRenderer, type LineInstance, type RGBA, rgba } from "./gl.ts";
 import { CanvasMedia, type MediaStats } from "./media.ts";
-import { dark, h, kindColour, kindIcon, mediaUrl, statusPill } from "./site.ts";
+import { HEADER, type HandChange, frameBox } from "../src/placement.ts";
+import type { Placed } from "../src/server/app.ts";
+import { dark, h, kindColour, kindIcon, mediaUrl, site, statusPill } from "./site.ts";
 import { store } from "./state.ts";
 
 /** On-screen card width at which titles, then full cards, appear. */
@@ -25,6 +33,8 @@ const SETTLE_MS = 110;
 const LIVE_AT = 100;
 /** On-screen card width from which the cards in view get the larger thumbnails. */
 const LARGE_AT = 96;
+/** On-screen card width from which a card can be dragged; below it, dragging in a frame moves the frame. */
+const MOVE_AT = 40;
 const FLY_MS = 320;
 
 /** How each relation is drawn, in CANVAS_RELATIONS order. */
@@ -51,6 +61,14 @@ export interface CanvasView {
   state(): { camera: Camera; width: number; height: number };
   /** What the media layer holds and how long it took, for debugging and benches. */
   media(): MediaStats;
+  /** Undoes or redoes the last placement; false when there is none. */
+  undo(): boolean;
+  redo(): boolean;
+  /** Returns a card, or its frame, to where the layout puts it. */
+  unplaceCard(card: number): void;
+  unplaceFrame(card: number): void;
+  /** Whether a card, or its frame, was placed by hand. */
+  placed(card: number): { card: boolean; frame: boolean };
 }
 
 export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) => void; onFrame: (entry: string) => void }): CanvasView {
@@ -76,11 +94,20 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
   const c = data.cards;
   const n = c.id.length;
 
-  // Spatial index for hit-testing and for finding what is on screen.
-  const cardIndex = new Flatbush(Math.max(1, n));
-  for (let i = 0; i < n; i++) cardIndex.add(c.x[i]!, c.y[i]!, c.x[i]! + c.w[i]!, c.y[i]! + c.h[i]!);
-  if (n === 0) cardIndex.add(0, 0, 0, 0);
-  cardIndex.finish();
+  // Spatial index for hit-testing and for finding what is on screen, made
+  // again when cards move.
+  let cardIndex = indexCards();
+  function indexCards() {
+    const index = new Flatbush(Math.max(1, n));
+    for (let i = 0; i < n; i++) index.add(c.x[i]!, c.y[i]!, c.x[i]! + c.w[i]!, c.y[i]! + c.h[i]!);
+    if (n === 0) index.add(0, 0, 0, 0);
+    index.finish();
+    return index;
+  }
+  /** Each frame's cards. */
+  const members: number[][] = data.frames.map(() => []);
+  for (let i = 0; i < n; i++) members[c.frame[i]!]!.push(i);
+  const frameIndex = new Map(data.frames.map((f, k) => [f.id, k]));
 
   let camera: Camera = { x: 0, y: 0, scale: 1 };
   let overlayCamera: Camera = camera;
@@ -234,6 +261,8 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
   }
 
   function buildOverlay() {
+    // Not under a card or frame being dragged: the move shifts the nodes it holds.
+    if (drag?.moved && drag.mode !== "pan") return scheduleOverlay(SETTLE_MS);
     overlayCamera = { ...camera };
     near = store.selected === null ? null : store.neighbours(store.selected);
     overlay.style.transform = "";
@@ -247,7 +276,7 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
       if (fr.x > x1 || fr.y > y1 || fr.x + fr.w < x0 || fr.y + fr.h < y0) continue;
       if (fr.w * s < 90) continue;
       const [sx, sy] = screen(fr.x, fr.y);
-      const label = h("button", { class: "frame-label", type: "button", style: `transform: translate(${sx + 6}px, ${44 * s >= 26 ? sy + 10 * s : sy - 26}px); max-width: ${Math.max(60, fr.w * s - 12)}px` },
+      const label = h("button", { class: "frame-label", type: "button", "data-f": String(f), style: `transform: translate(${sx + 6}px, ${44 * s >= 26 ? sy + 10 * s : sy - 26}px); max-width: ${Math.max(60, fr.w * s - 12)}px` },
         h("span", { class: "frame-title" }, fr.title), h("span", { class: "frame-count" }, String(fr.members)));
       if (fr.entry) label.addEventListener("click", () => opts.onFrame(fr.entry!));
       nodes.push(label);
@@ -374,14 +403,60 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
     return [e.clientX - r.left, e.clientY - r.top];
   }
 
-  let drag: { x: number; y: number; cam: Camera; moved: boolean; id: number } | null = null;
+  /** The frame under a screen point, topmost first. */
+  function frameAt(px: number, py: number): number | null {
+    const wx = camera.x + px / camera.scale;
+    const wy = camera.y + py / camera.scale;
+    for (let f = data.frames.length - 1; f >= 0; f--) {
+      const fr = data.frames[f]!;
+      if (wx >= fr.x && wx <= fr.x + fr.w && wy >= fr.y && wy <= fr.y + fr.h) return f;
+    }
+    return null;
+  }
+
+  /** What a drag starting here would move: a card, a frame, or the board. */
+  function grab(px: number, py: number): { card: number } | { frame: number } | null {
+    const small = 240 * camera.scale < MOVE_AT;
+    const i = hit(px, py);
+    if (i !== null && !small) return { card: i };
+    const f = frameAt(px, py);
+    if (f === null) return null;
+    const wy = camera.y + py / camera.scale;
+    // The title strip, at least as tall as the label drawn in it.
+    const strip = Math.max(HEADER, 30 / camera.scale);
+    return small || wy - data.frames[f]!.y <= strip ? { frame: f } : null;
+  }
+
+  type Drag = { x: number; y: number; moved: boolean; id: number } & (
+    | { mode: "pan"; cam: Camera }
+    | { mode: "card"; card: number; from: [number, number]; nodes: HTMLElement[] }
+    | { mode: "frame"; frame: number; from: { x: number; y: number; ax: number; ay: number }; cards: [number, number][]; nodes: HTMLElement[] }
+  );
+  let drag: Drag | null = null;
+  let spaceHeld = false;
+  /** Set when a drag ends, so the click that follows does nothing. */
+  let swallowClick = false;
 
   element.addEventListener("pointerdown", (e) => {
-    if ((e.target as HTMLElement).closest(".canvas-toolbar, .frame-label")) return;
+    if ((e.target as HTMLElement).closest(".canvas-toolbar")) return;
     cancelFlight();
     const [x, y] = local(e);
-    drag = { x, y, cam: { ...camera }, moved: false, id: e.pointerId };
-    element.setPointerCapture(e.pointerId);
+    const base = { x, y, moved: false, id: e.pointerId };
+    const label = (e.target as HTMLElement).closest<HTMLElement>(".frame-label");
+    const target = e.button === 1 || spaceHeld ? null : label ? { frame: Number(label.dataset.f) } : grab(x, y);
+    if (target && "card" in target) {
+      const i = target.card;
+      drag = { ...base, mode: "card", card: i, from: [c.x[i]!, c.y[i]!], nodes: [...overlay.querySelectorAll<HTMLElement>(`[data-i="${i}"]`)] };
+    } else if (target && "frame" in target) {
+      const fr = data.frames[target.frame]!;
+      const list = members[target.frame]!;
+      const own = new Set(list.map(String));
+      const nodes = [...overlay.querySelectorAll<HTMLElement>("[data-i], [data-f]")].filter((el) => (el.dataset.i ? own.has(el.dataset.i) : el.dataset.f === String(target.frame)));
+      drag = { ...base, mode: "frame", frame: target.frame, from: { x: fr.x, y: fr.y, ax: fr.ax, ay: fr.ay }, cards: list.map((i) => [c.x[i]!, c.y[i]!]), nodes };
+    } else {
+      drag = { ...base, mode: "pan", cam: { ...camera } };
+    }
+    if (e.button === 1) e.preventDefault();
   });
 
   element.addEventListener("pointermove", (e) => {
@@ -389,23 +464,197 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
     if (drag && drag.id === e.pointerId) {
       if (!drag.moved && Math.hypot(x - drag.x, y - drag.y) > 3) {
         drag.moved = true;
-        element.classList.add("panning");
+        // Captured only once it is a drag, so a click on a frame's title still reaches it.
+        element.setPointerCapture(e.pointerId);
+        element.classList.add(drag.mode === "pan" ? "panning" : "moving");
+        if (drag.mode === "card") store.select(drag.card);
       }
-      if (drag.moved) setCamera({ ...drag.cam, x: drag.cam.x - (x - drag.x) / camera.scale, y: drag.cam.y - (y - drag.y) / camera.scale });
+      if (!drag.moved) return;
+      const dx = (x - drag.x) / camera.scale;
+      const dy = (y - drag.y) / camera.scale;
+      if (drag.mode === "pan") setCamera({ ...drag.cam, x: drag.cam.x - dx, y: drag.cam.y - dy });
+      else if (drag.mode === "card") moveCard(drag, Math.round(dx), Math.round(dy));
+      else moveFrame(drag, Math.round(dx), Math.round(dy));
       return;
     }
     store.hover(hit(x, y));
+    if (store.hovered === null) {
+      const g = spaceHeld ? null : grab(x, y);
+      element.style.cursor = g && "frame" in g ? "grab" : "";
+    }
   });
 
   element.addEventListener("pointerup", (e) => {
     if (!drag || drag.id !== e.pointerId) return;
-    element.classList.remove("panning");
-    if (!drag.moved) {
-      const [x, y] = local(e);
-      store.select(hit(x, y));
-    }
+    const done = drag;
     drag = null;
+    element.classList.remove("panning", "moving");
+    if (!done.moved) {
+      // A click on a frame's title is the title's own: it opens the frame's entry.
+      if (!(e.target as HTMLElement).closest(".frame-label")) {
+        const [x, y] = local(e);
+        store.select(hit(x, y));
+      }
+      return;
+    }
+    swallowClick = true;
+    if (done.mode === "card") dropCard(done);
+    else if (done.mode === "frame") dropFrame(done);
   });
+
+  element.addEventListener("click", (e) => {
+    if (!swallowClick) return;
+    swallowClick = false;
+    e.stopPropagation();
+    e.preventDefault();
+  }, true);
+
+  window.addEventListener("keydown", (e) => {
+    if (e.key !== " " || (e.target as HTMLElement).closest("input, textarea, select, [contenteditable]")) return;
+    if (element.offsetParent === null) return;
+    e.preventDefault();
+    if (!spaceHeld) {
+      spaceHeld = true;
+      element.classList.add("space-pan");
+    }
+  });
+  window.addEventListener("keyup", (e) => {
+    if (e.key !== " ") return;
+    spaceHeld = false;
+    element.classList.remove("space-pan");
+  });
+
+  // Moving cards and frames.
+
+  type CardDrag = Extract<Drag, { mode: "card" }>;
+  type FrameDrag = Extract<Drag, { mode: "frame" }>;
+
+  const rectOf = (i: number) => ({ x: c.x[i]!, y: c.y[i]!, w: c.w[i]!, h: c.h[i]! });
+
+  /** Grows or shrinks a frame round its cards, as the server will. */
+  function refit(f: number) {
+    const fr = data.frames[f]!;
+    Object.assign(fr, frameBox(fr, members[f]!.map(rectOf)));
+    gl.moveBoxes("frames", [f], () => fr);
+  }
+
+  function shiftNodes(nodes: HTMLElement[], dx: number, dy: number) {
+    const s = camera.scale;
+    for (const el of nodes) el.style.translate = `${dx * s}px ${dy * s}px`;
+  }
+
+  function moved() {
+    buildPictures();
+    updateFocus();
+    request();
+  }
+
+  function moveCard(d: CardDrag, dx: number, dy: number) {
+    const i = d.card;
+    c.x[i] = d.from[0] + dx;
+    c.y[i] = d.from[1] + dy;
+    gl.moveBoxes("cards", [i], rectOf);
+    refit(c.frame[i]!);
+    shiftNodes(d.nodes, dx, dy);
+    moved();
+  }
+
+  function moveFrame(d: FrameDrag, dx: number, dy: number) {
+    const fr = data.frames[d.frame]!;
+    const list = members[d.frame]!;
+    list.forEach((i, k) => {
+      c.x[i] = d.cards[k]![0] + dx;
+      c.y[i] = d.cards[k]![1] + dy;
+    });
+    Object.assign(fr, { x: d.from.x + dx, y: d.from.y + dy, ax: d.from.ax + dx, ay: d.from.ay + dy });
+    gl.moveBoxes("cards", list, rectOf);
+    gl.moveBoxes("frames", [d.frame], () => fr);
+    shiftNodes(d.nodes, dx, dy);
+    moved();
+  }
+
+  /** A card's record as it stands, or its removal when it was not placed by hand. */
+  function cardRecord(i: number): HandChange {
+    const fr = data.frames[c.frame[i]!]!;
+    return c.hand[i] ? { kind: "card", id: c.id[i]!, frame: fr.id, dx: c.x[i]! - fr.ax, dy: c.y[i]! - fr.ay } : { kind: "card", id: c.id[i]!, remove: true };
+  }
+
+  function frameRecord(f: number): HandChange {
+    const fr = data.frames[f]!;
+    return fr.hand ? { kind: "frame", id: fr.id, x: fr.ax, y: fr.ay } : { kind: "frame", id: fr.id, remove: true };
+  }
+
+  function dropCard(d: CardDrag) {
+    const i = d.card;
+    const fr = data.frames[c.frame[i]!]!;
+    const before = { ...cardRecord(i) };
+    // The record as it was before the drag began.
+    if (!("remove" in before)) Object.assign(before, { dx: d.from[0] - fr.ax, dy: d.from[1] - fr.ay });
+    commit([{ kind: "card", id: c.id[i]!, frame: fr.id, dx: c.x[i]! - fr.ax, dy: c.y[i]! - fr.ay }], [before]);
+  }
+
+  function dropFrame(d: FrameDrag) {
+    const fr = data.frames[d.frame]!;
+    const before: HandChange = fr.hand ? { kind: "frame", id: fr.id, x: d.from.ax, y: d.from.ay } : { kind: "frame", id: fr.id, remove: true };
+    commit([{ kind: "frame", id: fr.id, x: fr.ax, y: fr.ay }], [before]);
+  }
+
+  // Keeping moves, and undoing them.
+
+  const undoStack: { undo: HandChange[]; redo: HandChange[] }[] = [];
+  const redoStack: { undo: HandChange[]; redo: HandChange[] }[] = [];
+
+  function commit(changes: HandChange[], undo: HandChange[]) {
+    undoStack.push({ undo, redo: changes });
+    if (undoStack.length > 200) undoStack.shift();
+    redoStack.length = 0;
+    void send(changes);
+  }
+
+  /** Sends changes to the server and draws what it answers: the frames as they now lay out. */
+  async function send(changes: HandChange[]) {
+    try {
+      const res = await fetch("/api/place", {
+        method: "POST",
+        headers: { "Content-Type": "application/json", "X-Ephir-Token": site.info.token },
+        body: JSON.stringify({ changes }),
+      });
+      if (!res.ok) throw new Error(((await res.json()) as { error?: string }).error ?? `status ${res.status}`);
+      apply((await res.json()) as Placed);
+    } catch (err) {
+      // The board is no longer what the server keeps: show the server's.
+      console.warn(`ephir: a move was not kept: ${(err as Error).message}`);
+      const fresh = (await (await fetch("/api/canvas")).json()) as CanvasData;
+      apply({ frames: fresh.frames, cards: fresh.cards.id.map((id, i) => ({ id, x: fresh.cards.x[i]!, y: fresh.cards.y[i]!, hand: fresh.cards.hand[i] === 1 })), bounds: fresh.bounds });
+    }
+  }
+
+  function apply(placed: Placed) {
+    const frames: number[] = [];
+    for (const f of placed.frames) {
+      const k = frameIndex.get(f.id);
+      if (k === undefined) continue;
+      Object.assign(data.frames[k]!, { x: f.x, y: f.y, w: f.w, h: f.h, ax: f.ax, ay: f.ay, aw: f.aw, ah: f.ah, hand: f.hand });
+      frames.push(k);
+    }
+    const cards: number[] = [];
+    for (const p of placed.cards) {
+      const i = store.index(p.id);
+      if (i === null) continue;
+      c.x[i] = p.x;
+      c.y[i] = p.y;
+      c.hand[i] = p.hand ? 1 : 0;
+      cards.push(i);
+    }
+    data.bounds = placed.bounds;
+    gl.moveBoxes("frames", frames, (k) => data.frames[k]!);
+    gl.moveBoxes("cards", cards, rectOf);
+    cardIndex = indexCards();
+    if (showAll) buildAllLinks();
+    moved();
+    for (const el of overlay.querySelectorAll<HTMLElement>("[style*='translate:']")) el.style.translate = "";
+    scheduleOverlay(0);
+  }
 
   element.addEventListener("pointerleave", () => store.hover(null));
 
@@ -435,6 +684,10 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
   );
 
   // Changes from the shared state.
+
+  const unplace = (changes: HandChange[], undo: HandChange[]) => {
+    if (changes.length) commit(changes, undo);
+  };
 
   store.on("selection", () => {
     applyFade();
@@ -478,6 +731,28 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
     allLinks: () => showAll,
     state: () => ({ camera: { ...camera }, ...viewSize() }),
     media: () => media.report(),
+    undo() {
+      const step = undoStack.pop();
+      if (!step) return false;
+      redoStack.push(step);
+      void send(step.undo);
+      return true;
+    },
+    redo() {
+      const step = redoStack.pop();
+      if (!step) return false;
+      undoStack.push(step);
+      void send(step.redo);
+      return true;
+    },
+    unplaceCard(i) {
+      if (c.hand[i]) unplace([{ kind: "card", id: c.id[i]!, remove: true }], [cardRecord(i)]);
+    },
+    unplaceFrame(i) {
+      const f = c.frame[i]!;
+      if (data.frames[f]!.hand) unplace([{ kind: "frame", id: data.frames[f]!.id, remove: true }], [frameRecord(f)]);
+    },
+    placed: (i) => ({ card: c.hand[i] === 1, frame: data.frames[c.frame[i]!]!.hand }),
     resized() {
       request();
       scheduleOverlay(SETTLE_MS);

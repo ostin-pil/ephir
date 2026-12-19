@@ -359,6 +359,22 @@ export class GLRenderer {
     if (batch.vao) this.gl.deleteVertexArray(batch.vao);
   }
 
+  /** Moves boxes in a layer without rebuilding it: one upload however many moved. */
+  moveBoxes(name: string, indices: Iterable<number>, rect: (i: number) => { x: number; y: number; w: number; h: number }) {
+    const layer = this.layers.get(name);
+    if (!layer || layer.kind !== "box") return;
+    const { data, buffer } = layer.batch;
+    for (const i of indices) {
+      const r = rect(i);
+      data[i * BOX_STRIDE] = r.x;
+      data[i * BOX_STRIDE + 1] = r.y;
+      data[i * BOX_STRIDE + 2] = r.w;
+      data[i * BOX_STRIDE + 3] = r.h;
+    }
+    this.gl.bindBuffer(this.gl.ARRAY_BUFFER, buffer);
+    this.gl.bufferSubData(this.gl.ARRAY_BUFFER, 0, data);
+  }
+
   /** Changes the fill and border alpha of boxes in a layer, as fading does, without rebuilding it. */
   setBoxAlpha(name: string, alpha: (i: number) => number) {
     const layer = this.layers.get(name);

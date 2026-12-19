@@ -11,6 +11,8 @@ export interface ProjectInfo {
   unresolved: number;
   problems: string[];
   idPatterns: string[];
+  /** Carried by every write, so only this page can write. */
+  token: string;
 }
 
 /** What every view reads: loaded once, then shared. */

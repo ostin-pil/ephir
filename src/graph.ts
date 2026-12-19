@@ -1,8 +1,10 @@
 // The index: runs a project's adapters, resolves every reference to an entry,
 // and answers what the entry page asks. It reads the project and keeps the
-// graph in memory; it writes nothing.
+// graph in memory; it writes nothing. Links the owner added by hand are laid
+// over the graph read from the project (withHandLinks).
 
 import { posix } from "node:path";
+import type { HandLinkRecord } from "./annotations.ts";
 import { readEntries } from "./adapters/entries.ts";
 import { readLedger } from "./adapters/ledger.ts";
 import { readMarkdown } from "./adapters/markdown.ts";
@@ -105,6 +107,28 @@ export function buildGraph(project: Project, manifest: Manifest): Graph {
   return { name: manifest.name, entries, links, outgoing, incoming, problems, builtAt: new Date().toISOString(), idPatterns };
 }
 
+/**
+ * The graph with the owner's hand links added, as links stored by the app. A
+ * hand link whose source entry has gone is left out; one whose target has
+ * gone stays, unresolved, as a source link would. The graph given is not
+ * changed, so it can be laid over again when the hand links change.
+ */
+export function withHandLinks(graph: Graph, records: HandLinkRecord[]): Graph {
+  if (records.length === 0) return graph;
+  const hand: Link[] = [];
+  for (const r of records) {
+    if (!graph.entries.has(r.from)) continue;
+    hand.push({ from: r.from, to: r.to, relation: r.relation, evidence: [], origin: "store", resolved: graph.entries.has(r.to), reason: r.reason, at: r.at });
+  }
+  const outgoing = new Map(graph.outgoing);
+  const incoming = new Map(graph.incoming);
+  for (const link of hand) {
+    outgoing.set(link.from, [...(outgoing.get(link.from) ?? []), link]);
+    if (link.resolved) incoming.set(link.to, [...(incoming.get(link.to) ?? []), link]);
+  }
+  return { ...graph, links: [...graph.links, ...hand], outgoing, incoming };
+}
+
 function where(entry: Entry): string {
   const lines = entry.origin.lines ? `:${entry.origin.lines[0]}` : "";
   return `${entry.origin.file}${lines}`;
@@ -200,11 +224,16 @@ export interface LinkView {
   other: Summary | { id: string; missing: true };
   evidence: Evidence[];
   origin: Link["origin"];
+  /** For a link added by hand. */
+  reason?: string;
+  at?: string;
 }
 
 export interface EntryPage {
   entry: Entry;
   links: LinkView[];
+  /** The owner's note on this entry, if any. */
+  note?: { text: string; at: string };
 }
 
 export function summary(entry: Entry): Summary {
@@ -230,6 +259,7 @@ export function entryPage(graph: Graph, id: string): EntryPage | null {
       other: other ? summary(other) : { id: otherId, missing: true },
       evidence: link.evidence,
       origin: link.origin,
+      ...hand(link),
     };
   };
   return {
@@ -253,8 +283,13 @@ export function citations(graph: Graph, id: string): LinkView[] {
         other: from ? summary(from) : { id: l.from, missing: true },
         evidence: l.evidence,
         origin: l.origin,
+        ...hand(l),
       };
     });
+}
+
+function hand(link: Link): Pick<LinkView, "reason" | "at"> {
+  return link.origin === "store" ? { reason: link.reason ?? "", at: link.at ?? "" } : {};
 }
 
 /** Every media path some entry shows: the only project files the server hands out. */

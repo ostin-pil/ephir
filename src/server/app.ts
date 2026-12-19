@@ -7,16 +7,19 @@
 // page: a page on another origin cannot read that answer, and a custom header
 // cannot be sent across origins without a preflight this server never grants.
 // Laying out the board also writes to the store: where the layout put things,
-// so they stay there as the project grows.
+// so they stay there as the project grows. The owner's notes and hand links
+// are kept there too, and hand links are laid over the graph read from the
+// project.
 
 import { randomBytes } from "node:crypto";
 import { type FSWatcher, existsSync, readFileSync, statSync, watch } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { extname, join, relative, isAbsolute } from "node:path";
+import { type HandLinkChange, type HandLinkRecord, MAX_NOTE, type NoteRecord, applyHandLink, parseHandLinkChange, setNote } from "../annotations.ts";
 import { type CanvasData, canvasData } from "../canvas.ts";
 import { type LaidRecord, layoutGraph } from "../layout.ts";
 import { type HandChange, type HandRecord, applyChanges, handOf, parseChange } from "../placement.ts";
-import { type Graph, buildGraph, citations, entryPage, mediaPaths, summary } from "../graph.ts";
+import { type Graph, buildGraph, citations, entryPage, mediaPaths, summary, withHandLinks } from "../graph.ts";
 import { type Manifest, loadManifest } from "../manifest.ts";
 import { Project } from "../project.ts";
 import { Store } from "../store/store.ts";
@@ -55,6 +58,7 @@ export interface AppOptions {
 const MAX_BODY = 8 * 1024 * 1024;
 const MAX_PLACE_BODY = 1024 * 1024;
 const MAX_CHANGES = 5000;
+const MAX_NOTE_BODY = MAX_NOTE * 4 + 4096;
 
 /** What a placement change moved: the frames it touched, every card in them, and the board's new bounds. */
 export interface Placed {
@@ -71,6 +75,8 @@ export class Index {
   readonly thumbs: Thumbnails;
   /** Handed to the page by /api/project; every write must carry it. */
   readonly token = randomBytes(18).toString("base64url");
+  /** The graph read from the project, and the same with the owner's hand links laid over it. */
+  private read: Graph;
   graph: Graph;
   media: Set<string>;
   lastError: string | null = null;
@@ -85,6 +91,11 @@ export class Index {
   private laidUnreadable: number;
   /** Why the layout could not be kept, when it could not. */
   private laidError: string | null = null;
+  /** The owner's notes and hand links, as the store holds them. */
+  private notes: NoteRecord[];
+  private notesUnreadable: number;
+  private handLinks: HandLinkRecord[];
+  private handLinksUnreadable: number;
 
   constructor(root: string, manifestFile?: string, store = new Store(root)) {
     this.project = new Project(root);
@@ -94,7 +105,10 @@ export class Index {
     ({ records: this.hand, unreadable: this.handUnreadable } = store.readPlacement());
     ({ records: this.laid, unreadable: this.laidUnreadable } = store.readLayout());
     this.laidText = JSON.stringify(this.laid);
-    this.graph = buildGraph(this.project, this.manifest());
+    ({ records: this.notes, unreadable: this.notesUnreadable } = store.readNotes());
+    ({ records: this.handLinks, unreadable: this.handLinksUnreadable } = store.readHandLinks());
+    this.read = buildGraph(this.project, this.manifest());
+    this.graph = withHandLinks(this.read, this.handLinks);
     this.media = mediaPaths(this.graph);
   }
 
@@ -174,6 +188,37 @@ export class Index {
     return { frames: after.frames.filter((f) => touched.has(f.id)), cards, bounds: after.bounds };
   }
 
+  /** The owner's note on an entry. */
+  note(id: string): { text: string; at: string } | undefined {
+    const n = this.notes.find((x) => x.id === id);
+    return n ? { text: n.text, at: n.at } : undefined;
+  }
+
+  /** Keeps a note on an entry the project defines; blank text removes it. */
+  setNote(id: string, text: string, now = new Date()): { text: string; at: string } | null {
+    if (!this.graph.entries.has(id)) throw new Error(`no entry ${id}`);
+    if (text.length > MAX_NOTE) throw new Error(`a note holds at most ${MAX_NOTE} characters`);
+    const notes = setNote([...this.notes], id, text, now.toISOString());
+    this.store.writeNotes(notes);
+    this.notes = notes;
+    return this.note(id) ?? null;
+  }
+
+  /**
+   * Keeps a hand link, or removes one, and lays it over the graph. A new link
+   * must join two entries the project defines; a kept one may be removed
+   * whatever has become of its ends.
+   */
+  changeHandLink(change: HandLinkChange, now = new Date()) {
+    if (!("remove" in change)) {
+      for (const end of [change.from, change.to]) if (!this.read.entries.has(end)) throw new Error(`no entry ${end}`);
+    }
+    const links = applyHandLink([...this.handLinks], change, now.toISOString());
+    this.store.writeHandLinks(links);
+    this.handLinks = links;
+    this.graph = withHandLinks(this.read, links);
+  }
+
   /** Placement records that no longer find their frame or card, and lines the store could not read. */
   placementProblems(): string[] {
     const data = this.canvas();
@@ -188,9 +233,24 @@ export class Index {
     return problems;
   }
 
+  /** Notes and hand links that name an entry no longer in the project, and lines the store could not read. */
+  annotationProblems(): string[] {
+    const has = (id: string) => this.read.entries.has(id);
+    const lostNotes = this.notes.filter((n) => !has(n.id)).length;
+    const lostLinks = this.handLinks.filter((l) => !has(l.from) || !has(l.to)).length;
+    const lines = (n: number) => `${n} line${n === 1 ? "" : "s"}`;
+    const problems: string[] = [];
+    if (lostNotes) problems.push(`${lostNotes} note${lostNotes === 1 ? " is" : "s are"} on an entry no longer in the project; kept in case it returns`);
+    if (lostLinks) problems.push(`${lostLinks} hand link${lostLinks === 1 ? " names" : "s name"} an entry no longer in the project; kept in case it returns`);
+    if (this.notesUnreadable) problems.push(`${lines(this.notesUnreadable)} of the store's notes.jsonl could not be read and ${this.notesUnreadable === 1 ? "was" : "were"} left out`);
+    if (this.handLinksUnreadable) problems.push(`${lines(this.handLinksUnreadable)} of the store's links.jsonl could not be read and ${this.handLinksUnreadable === 1 ? "was" : "were"} left out`);
+    return problems;
+  }
+
   rebuild() {
     try {
-      this.graph = buildGraph(this.project, this.manifest());
+      this.read = buildGraph(this.project, this.manifest());
+      this.graph = withHandLinks(this.read, this.handLinks);
       this.media = mediaPaths(this.graph);
       this.lastError = null;
     } catch (err) {
@@ -230,6 +290,8 @@ export function makeHandler(index: Index, options: AppOptions, port: () => numbe
     if (req.method === "POST" && path === "/api/thumb") return void keepStill(index, url, req, res);
     if (req.method === "POST" && path === "/api/place") return void place(index, req, res);
     if (req.method === "POST" && path === "/api/relayout") return relayout(index, req, res);
+    if (req.method === "POST" && path === "/api/note") return void keepNote(index, req, res);
+    if (req.method === "POST" && path === "/api/link") return void keepHandLink(index, req, res);
     if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, "text/plain", "read-only\n");
 
     if (path === "/api/project") return json(res, projectInfo(index));
@@ -238,6 +300,8 @@ export function makeHandler(index: Index, options: AppOptions, port: () => numbe
     if (path === "/api/entry") {
       const id = url.searchParams.get("id") ?? "";
       const page = entryPage(index.graph, id);
+      const note = index.note(id);
+      if (page && note) page.note = note;
       return page ? json(res, page) : json(res, { error: "no such entry", citedBy: citations(index.graph, id) }, 404);
     }
     if (path === "/api/trace") {
@@ -267,6 +331,7 @@ function projectInfo(index: Index) {
       ...(index.lastError ? [`the last rebuild failed, showing the one before: ${index.lastError}`] : []),
       ...index.graph.problems,
       ...index.placementProblems(),
+      ...index.annotationProblems(),
     ],
     idPatterns: index.graph.idPatterns,
     token: index.token,
@@ -325,6 +390,47 @@ function relayout(index: Index, req: IncomingMessage, res: ServerResponse) {
   req.resume();
   index.relayout();
   send(res, 200, "application/json; charset=utf-8", index.canvasJson());
+}
+
+/** `POST /api/note` with `{ id, text }`: keeps the owner's note on an entry; blank text removes it. */
+async function keepNote(index: Index, req: IncomingMessage, res: ServerResponse) {
+  if (req.headers["x-ephir-token"] !== index.token) return json(res, { error: "no token" }, 403);
+  let id: string, text: string;
+  try {
+    const body = JSON.parse((await readBody(req, MAX_NOTE_BODY)).toString("utf8")) as { id?: unknown; text?: unknown };
+    if (typeof body.id !== "string" || typeof body.text !== "string") throw new Error("a note needs an id and a text");
+    ({ id, text } = body as { id: string; text: string });
+  } catch (err) {
+    return json(res, { error: (err as Error).message }, 400);
+  }
+  try {
+    json(res, { note: index.setNote(id, text) });
+  } catch (err) {
+    json(res, { error: (err as Error).message }, 409);
+  }
+}
+
+/**
+ * `POST /api/link` with `{ from, to, relation, reason }`, or `remove: true`:
+ * keeps or removes a hand link, and answers the canvas's links, so the board
+ * draws it without loading everything again.
+ */
+async function keepHandLink(index: Index, req: IncomingMessage, res: ServerResponse) {
+  if (req.headers["x-ephir-token"] !== index.token) return json(res, { error: "no token" }, 403);
+  let change: HandLinkChange;
+  try {
+    const parsed = parseHandLinkChange(JSON.parse((await readBody(req, MAX_PLACE_BODY)).toString("utf8")));
+    if (!parsed) throw new Error("a hand link needs a from, a to, a relation of lower-case letters other than `in`, and a short reason");
+    change = parsed;
+  } catch (err) {
+    return json(res, { error: (err as Error).message }, 400);
+  }
+  try {
+    index.changeHandLink(change);
+    json(res, { links: index.canvas().links });
+  } catch (err) {
+    json(res, { error: (err as Error).message }, 409);
+  }
 }
 
 /** `POST /api/thumb?path=<path>&v=<key>`: keeps a still the page drew of a model. */

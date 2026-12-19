@@ -344,3 +344,12 @@ kbd { padding: 0 5px; border: 1px solid var(--line); border-bottom-width: 2px; b
 .evidence mark { background: var(--mark); color: inherit; border-radius: 2px; padding: 0 1px; }
 
 .missing h1 { font-family: ui-monospace, Consolas, monospace; }
+
+/* The trace */
+
+.trace-chip { display: inline-flex; align-items: center; gap: 2px; margin-left: auto; }
+.trace-chip[hidden] { display: none; }
+.trace-chip .trace-name { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 12%, var(--panel)); }
+.trace-chip .trace-name strong { font-weight: 600; }
+.trace-chip .trace-clear { padding: 0 8px; height: 26px; border-color: transparent; background: transparent; }
+.insp-trace .step { flex: none; display: inline-block; min-width: 1.6em; margin-right: 2px; text-align: center; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; }

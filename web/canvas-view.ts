@@ -6,7 +6,8 @@
 // readable. Pictures and model stills are drawn by WebGL too (web/media.ts),
 // and the model under the pointer turns. While the camera moves the overlay
 // only follows by one CSS transform; it is rebuilt when the camera settles. Links are drawn for the
-// selected or hovered card only, unless all are asked for.
+// selected or hovered card only, unless all are asked for. A trace lights its
+// own links and fades everything off it, until it is cleared.
 //
 // Cards and frames can be dragged. A card moves when it is big enough to grab;
 // a frame by its title, or anywhere in it once its cards are specks; empty
@@ -16,7 +17,7 @@
 
 import Flatbush from "flatbush";
 import type { CanvasData } from "../src/canvas.ts";
-import { type Camera, GLRenderer, type LineInstance, type RGBA, rgba } from "./gl.ts";
+import { type BoxInstance, type Camera, GLRenderer, type LineInstance, type RGBA, rgba } from "./gl.ts";
 import { CanvasMedia, type MediaStats } from "./media.ts";
 import { HEADER, type HandChange, frameBox } from "../src/placement.ts";
 import type { Placed } from "../src/server/app.ts";
@@ -55,6 +56,8 @@ export interface CanvasView {
   fit(): void;
   zoomBy(factor: number): void;
   toggleAllLinks(): void;
+  /** Flies to show the whole lit trace. */
+  fitTrace(): void;
   allLinks(): boolean;
   resized(): void;
   /** The current camera and view size, for debugging and tests. */
@@ -108,6 +111,8 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
   const members: number[][] = data.frames.map(() => []);
   for (let i = 0; i < n; i++) members[c.frame[i]!]!.push(i);
   const frameIndex = new Map(data.frames.map((f, k) => [f.id, k]));
+  const frameByEntry = new Map<string, number>();
+  data.frames.forEach((f, i) => f.entry && frameByEntry.set(f.entry, i));
 
   let camera: Camera = { x: 0, y: 0, scale: 1 };
   let overlayCamera: Camera = camera;
@@ -140,11 +145,70 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
     gl.setPictures("pictures", [], media.small.arrays);
     gl.setPictures("pictures-near", [], media.large.arrays);
     gl.setPictures("live", [], null);
+    gl.setLines("trace", []);
     gl.setLines("focus", []);
     gl.setBoxes("ring", []);
+    gl.setBoxes("trace-ring", []);
     if (showAll) buildAllLinks();
     applyFade();
+    updateTrace();
     updateFocus();
+  }
+
+  /** Where a link to an entry lands: its card, or its frame for a page. As in data.links. */
+  function endOf(id: string): number | null {
+    const card = store.index(id);
+    if (card !== null) return card;
+    const f = frameByEntry.get(id);
+    return f === undefined ? null : -(f + 1);
+  }
+
+  /** The trace's links in the accent, styled by relation, with rings round its root and its frames. */
+  function updateTrace() {
+    const t = store.trace;
+    const lines: LineInstance[] = [];
+    const rings: BoxInstance[] = [];
+    if (t) {
+      for (const l of t.data.links) {
+        const a = endOf(l.from);
+        const b = endOf(l.to);
+        if (a === null || b === null || a === b) continue;
+        const [ax, ay] = end(a);
+        const [bx, by] = end(b);
+        const r = data.relations.indexOf(l.relation);
+        const s = LINK_STYLE[r] ?? LINK_STYLE[7]!;
+        lines.push({ ax, ay, bx, by, colour: [theme.selected[0], theme.selected[1], theme.selected[2], s.alpha], style: s.style, width: s.width + 0.5 });
+      }
+      const ring = (x: number, y: number, w: number, h: number, pad: number, radius: number, alpha: number): BoxInstance =>
+        ({ x: x - pad, y: y - pad, w: w + pad * 2, h: h + pad * 2, fill: [0, 0, 0, 0], border: [theme.selected[0], theme.selected[1], theme.selected[2], alpha], stripe: [0, 0, 0, 0], radius });
+      for (const node of [t.data.root, ...t.data.back, ...t.data.forward]) {
+        const f = store.index(node.id) === null ? frameByEntry.get(node.id) : undefined;
+        if (f === undefined) continue;
+        const fr = data.frames[f]!;
+        rings.push(ring(fr.x, fr.y, fr.w, fr.h, 3, 14, 0.7));
+      }
+      // The root carries two rings, so it reads as where the trace starts even when not selected.
+      const root = t.root;
+      if (root !== null) for (const pad of [8, 11]) rings.push(ring(c.x[root]!, c.y[root]!, c.w[root]!, c.h[root]!, pad, 8 + pad, 0.9));
+    }
+    gl.setLines("trace", lines);
+    gl.setBoxes("trace-ring", rings);
+    request();
+  }
+
+  function traceBox(): { x: number; y: number; w: number; h: number } | null {
+    const t = store.trace;
+    if (!t) return null;
+    let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+    const take = (x: number, y: number, w: number, h: number) => {
+      x0 = Math.min(x0, x); y0 = Math.min(y0, y); x1 = Math.max(x1, x + w); y1 = Math.max(y1, y + h);
+    };
+    for (const i of t.cards) take(c.x[i]!, c.y[i]!, c.w[i]!, c.h[i]!);
+    for (const node of [t.data.root, ...t.data.back, ...t.data.forward]) {
+      const f = store.index(node.id) === null ? frameByEntry.get(node.id) : undefined;
+      if (f !== undefined) take(data.frames[f]!.x, data.frames[f]!.y, 48, 44);
+    }
+    return x0 === Infinity ? null : { x: x0, y: y0, w: x1 - x0, h: y1 - y0 };
   }
 
   function end(v: number): [number, number] {
@@ -174,7 +238,8 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
     const sel = store.selected;
     const hov = store.hovered;
     if (hov !== null && hov !== sel) for (const k of store.linksOf(hov)) lines.push(line(k, theme.hover, true));
-    if (sel !== null) for (const k of store.linksOf(sel)) lines.push(line(k, theme.selected, true));
+    // Under a trace the selection only rings its card: the trace's own links are what is lit.
+    if (sel !== null && !store.trace) for (const k of store.linksOf(sel)) lines.push(line(k, theme.selected, true));
     gl.setLines("focus", lines);
     // A ring round the selected card.
     gl.setBoxes(
@@ -187,7 +252,7 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
   /** Showcase: what is not selected, not a neighbour or not matching the filter fades rather than hides. */
   function cardAlpha(): (i: number) => number {
     const sel = store.selected;
-    const near = sel === null ? null : store.neighbours(sel);
+    const near = sel === null || store.trace ? null : store.neighbours(sel);
     const filtering = store.filtering();
     return (i) => {
       let a = 1;
@@ -264,7 +329,7 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
     // Not under a card or frame being dragged: the move shifts the nodes it holds.
     if (drag?.moved && drag.mode !== "pan") return scheduleOverlay(SETTLE_MS);
     overlayCamera = { ...camera };
-    near = store.selected === null ? null : store.neighbours(store.selected);
+    near = store.selected === null || store.trace ? null : store.neighbours(store.selected);
     overlay.style.transform = "";
     const { width, height } = viewSize();
     const s = camera.scale;
@@ -311,7 +376,7 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
   function dimClass(i: number) {
     const sel = store.selected;
     if (store.filtering() && !store.matches(i)) return " dim";
-    if (sel !== null && i !== sel && !near!.has(i)) return " dim";
+    if (near && i !== sel && !near.has(i)) return " dim";
     return "";
   }
 
@@ -383,9 +448,9 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
     flight = requestAnimationFrame(step);
   }
 
-  function cameraFor(box: { x: number; y: number; w: number; h: number }, minScale = 0): Camera {
+  function cameraFor(box: { x: number; y: number; w: number; h: number }, minScale = 0, maxScale = MAX_SCALE): Camera {
     const { width, height } = viewSize();
-    const s = clampScale(Math.max(minScale, Math.min(width / (box.w * 1.15), height / (box.h * 1.15))));
+    const s = clampScale(Math.min(maxScale, Math.max(minScale, Math.min(width / (box.w * 1.15), height / (box.h * 1.15)))));
     return { x: box.x + box.w / 2 - width / 2 / s, y: box.y + box.h / 2 - height / 2 / s, scale: s };
   }
 
@@ -545,6 +610,7 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
 
   function moved() {
     buildPictures();
+    if (store.trace) updateTrace();
     updateFocus();
     request();
   }
@@ -699,6 +765,11 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
     updateLive();
   });
   store.on("filter", applyFade);
+  store.on("trace", () => {
+    applyFade();
+    updateTrace();
+    updateFocus();
+  });
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
     theme = palette();
     buildBoxes();
@@ -729,6 +800,11 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
       request();
     },
     allLinks: () => showAll,
+    fitTrace() {
+      const box = traceBox();
+      // Never closer than reading distance: a short trace should not fill the screen with one card.
+      if (box) flyCamera(cameraFor({ x: box.x - 40, y: box.y - 40, w: box.w + 80, h: box.h + 80 }, 0, 0.9));
+    },
     state: () => ({ camera: { ...camera }, ...viewSize() }),
     media: () => media.report(),
     undo() {

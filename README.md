@@ -22,7 +22,7 @@ sortable table and a wall of pictures, with one shared filter and selection,
 and each entry has a full page with its text, pictures, turning 3D models and
 every link with the line it was read from.
 
-Pictures and 3D models show on the canvas too, drawn by WebGL from thumbnails that ephir makes once and keeps in its store, and the model under the pointer turns. Cards and frames can be dragged where you want them, and stay there across reloads and rebuilds. Notes and hand links in the store, the trace and the timeline come next.
+Pictures and 3D models show on the canvas too, drawn by WebGL from thumbnails that ephir makes once and keeps in its store, and the model under the pointer turns. Cards and frames can be dragged where you want them, and stay there across reloads and rebuilds. Press T on a card to trace it: the chain back to what it came from and forward to what it led to lights up on the canvas and narrows the table and the pictures. Notes and hand links in the store, and the timeline, come next.
 
 On the canvas, drag a card to move it, or a frame by its title; zoomed far out, drag anywhere in a frame. Drag the empty board, or hold Space or the middle button, to pan. Ctrl/Cmd+Z undoes a move, and the palette can put a card or its frame back where the layout puts it.
 

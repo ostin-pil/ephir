@@ -3,8 +3,18 @@
 // (docs/research/canvas-first.md, "Canvas and table views").
 
 import type { CanvasData } from "../src/canvas.ts";
+import type { Trace } from "../src/trace.ts";
 
-export type Change = "selection" | "filter" | "hover";
+export type Change = "selection" | "filter" | "hover" | "trace";
+
+/** A trace as the views hold it: the server's answer, with its cards found on the board. */
+export interface ActiveTrace {
+  data: Trace;
+  /** The root's card, or null when the root is a page drawn as a frame. */
+  root: number | null;
+  /** Every card on the trace, the root's included. */
+  cards: Set<number>;
+}
 
 class Store {
   data: CanvasData = null as unknown as CanvasData;
@@ -12,6 +22,8 @@ class Store {
   selected: number | null = null;
   hovered: number | null = null;
   filter = { text: "", kinds: new Set<number>() };
+  /** The lit trace, if any. It narrows every view as the filter does. */
+  trace: ActiveTrace | null = null;
   /** For each card, the link triples (as offsets into data.links) that touch it. */
   private touching: number[][] = [];
   private cardById = new Map<string, number>();
@@ -54,6 +66,7 @@ class Store {
 
   /** Whether a card passes the filter. */
   matches(i: number): boolean {
+    if (this.trace && !this.trace.cards.has(i)) return false;
     const f = this.filter;
     if (f.kinds.size && !f.kinds.has(this.data.cards.kind[i]!)) return false;
     if (f.text && !this.haystack[i]!.includes(f.text)) return false;
@@ -61,7 +74,23 @@ class Store {
   }
 
   filtering(): boolean {
-    return this.filter.text !== "" || this.filter.kinds.size > 0;
+    return this.trace !== null || this.filter.text !== "" || this.filter.kinds.size > 0;
+  }
+
+  setTrace(data: Trace | null) {
+    if (!data) {
+      if (!this.trace) return;
+      this.trace = null;
+    } else {
+      const cards = new Set<number>();
+      for (const n of [data.root, ...data.back, ...data.forward]) {
+        const i = this.index(n.id);
+        if (i !== null) cards.add(i);
+      }
+      this.trace = { data, root: this.index(data.root.id), cards };
+    }
+    this.emit("trace");
+    this.emit("filter");
   }
 
   select(i: number | null) {

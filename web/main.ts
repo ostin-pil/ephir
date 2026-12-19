@@ -4,6 +4,7 @@
 // coming back finds the camera where it was.
 
 import type { CanvasData } from "../src/canvas.ts";
+import type { Trace } from "../src/trace.ts";
 import { closeHelp, installKeys, keyLabel, register, toggleHelp } from "./actions.ts";
 import { type CanvasView, createCanvasView } from "./canvas-view.ts";
 import { disposeViewers, mountModels, renderEntry } from "./entry-page.ts";
@@ -45,6 +46,7 @@ const inspector = createInspector({
     return true;
   },
   onOpen: openId,
+  onTrace: (id) => void toggleTrace(id),
   onClose: () => {
     store.select(null);
     inspector.show(null);
@@ -53,6 +55,16 @@ const inspector = createInspector({
 workspace.append(inspector.element);
 
 store.on("selection", () => inspector.show(store.selected === null ? null : data.cards.id[store.selected]!));
+store.on("trace", () => inspector.current() && inspector.show(inspector.current()));
+
+/** Lights the trace of an entry, or clears it when that entry's trace is already lit. */
+async function toggleTrace(id: string) {
+  if (store.trace?.data.root.id === id) return store.setTrace(null);
+  const t = await getJson<Trace | { error: string }>(`/api/trace?id=${encodeURIComponent(id)}`);
+  if ("error" in t) return;
+  store.setTrace(t);
+  if (current === "canvas") canvas.fitTrace();
+}
 
 /** Shows a card in the current view: flies to it on the canvas, scrolls to it in the table. */
 function reveal(i: number) {
@@ -97,9 +109,28 @@ kindsBar.replaceChildren(
   }),
 );
 store.on("filter", () => {
-  [...kindsBar.children].forEach((chip, n) => chip.setAttribute("aria-pressed", String(store.filter.kinds.has(kindOrder[n]!))));
+  [...kindsBar.children].slice(0, kindOrder.length).forEach((chip, n) => chip.setAttribute("aria-pressed", String(store.filter.kinds.has(kindOrder[n]!))));
 });
 filterInput.addEventListener("input", () => store.setFilter(filterInput.value));
+
+// The lit trace shows as one more chip in the filter bar, since it narrows every view as a filter does.
+const traceChip = h("span", { class: "trace-chip", hidden: "" });
+kindsBar.append(traceChip);
+store.on("trace", () => {
+  const t = store.trace;
+  traceChip.hidden = !t;
+  if (!t) return traceChip.replaceChildren();
+  const fly = h("button", { class: "chip trace-name", type: "button", title: "Show the whole trace" },
+    kindIcon(t.data.root.kind), h("span", {}, "Trace of ", h("strong", {}, t.data.root.title)),
+    h("span", { class: "count" }, `${t.data.back.length} back, ${t.data.forward.length} forward`));
+  fly.addEventListener("click", () => {
+    location.hash = "#/canvas";
+    requestAnimationFrame(() => canvas.fitTrace());
+  });
+  const clear = h("button", { class: "tool trace-clear", type: "button", title: "Clear the trace (Esc)", "aria-label": "Clear the trace" }, "×");
+  clear.addEventListener("click", () => store.setTrace(null));
+  traceChip.replaceChildren(fly, clear);
+});
 
 // Routing: #/canvas (the default), #/table, #/pictures, #/e/<id> for a page.
 
@@ -116,7 +147,8 @@ async function route() {
     const i = store.index(id);
     if (i !== null) {
       const back = h("a", { class: "button", href: `#/canvas?focus=${encodeURIComponent(id)}` }, "Show on the canvas");
-      page.querySelector(".entry-head")?.append(h("p", { class: "entry-actions" }, back));
+      const lit = h("a", { class: "button", href: `#/canvas?trace=${encodeURIComponent(id)}`, title: "Light where it came from and what it led to" }, "Trace on the canvas");
+      page.querySelector(".entry-head")?.append(h("p", { class: "entry-actions" }, back, " ", lit));
     }
     window.scrollTo(0, 0);
     await mountModels(page);
@@ -129,12 +161,20 @@ async function route() {
   const [path, query = ""] = hash.slice(2).split("?");
   const name: ViewName = path === "table" ? "table" : path === "pictures" ? "pictures" : "canvas";
   showView(name);
-  const focus = new URLSearchParams(query).get("focus");
+  const params = new URLSearchParams(query);
+  const focus = params.get("focus");
   if (focus) {
     const i = store.index(focus);
     if (i !== null) requestAnimationFrame(() => reveal(i));
-    history.replaceState(null, "", `#/${name}`);
   }
+  const traced = params.get("trace");
+  if (traced) {
+    const i = store.index(traced);
+    if (i !== null) store.select(i);
+    if (store.trace?.data.root.id !== traced) await toggleTrace(traced);
+    else canvas.fitTrace();
+  }
+  if (focus || traced) history.replaceState(null, "", `#/${name}`);
 }
 
 // Commands.
@@ -151,6 +191,14 @@ register(
   { id: "zoom-out", label: "Zoom out", keys: ["-"], run: () => canvas.zoomBy(1 / 1.4), when: () => onWorkspace() && current === "canvas" },
   { id: "links", label: "Show or hide every link", keys: ["l"], run: () => canvas.toggleAllLinks(), when: () => onWorkspace() && current === "canvas" },
   { id: "focus", label: "Fly to the selected entry", keys: ["f"], run: () => store.selected !== null && canvas.flyTo(store.selected), when: () => onWorkspace() && current === "canvas" && store.selected !== null },
+  {
+    id: "trace",
+    label: "Trace the selected entry, or clear its trace",
+    keys: ["t"],
+    run: () => void toggleTrace(data.cards.id[store.selected!]!),
+    when: () => onWorkspace() && store.selected !== null,
+  },
+  { id: "trace-clear", label: "Clear the trace", keys: [], run: () => store.setTrace(null), when: () => store.trace !== null },
   { id: "open", label: "Open the selected entry's page", keys: ["enter"], run: () => openId(data.cards.id[store.selected!]!), when: () => onWorkspace() && store.selected !== null },
   { id: "filter", label: "Filter by title or ID", keys: ["mod+f"], run: () => filterInput.focus(), when: onWorkspace },
   { id: "undo", label: "Undo the last move", keys: ["mod+z"], run: () => canvas.undo(), when: () => onWorkspace() && current === "canvas" },
@@ -182,6 +230,7 @@ register(
         inspector.show(null);
         return;
       }
+      if (store.trace && onWorkspace()) return store.setTrace(null);
       if (location.hash.startsWith("#/e/")) history.back();
     },
   },

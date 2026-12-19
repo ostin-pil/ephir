@@ -19,6 +19,7 @@ import { type Manifest, loadManifest } from "../manifest.ts";
 import { Project } from "../project.ts";
 import { Store } from "../store/store.ts";
 import { THUMB_SIZES, Thumbnails } from "../thumbs.ts";
+import { trace } from "../trace.ts";
 
 export const TYPES: Record<string, string> = {
   ".html": "text/html; charset=utf-8",
@@ -200,6 +201,10 @@ export function makeHandler(index: Index, options: AppOptions, port: () => numbe
       const id = url.searchParams.get("id") ?? "";
       const page = entryPage(index.graph, id);
       return page ? json(res, page) : json(res, { error: "no such entry", citedBy: citations(index.graph, id) }, 404);
+    }
+    if (path === "/api/trace") {
+      const found = trace(index.graph, url.searchParams.get("id") ?? "");
+      return found ? json(res, found) : json(res, { error: "no such entry" }, 404);
     }
     if (path.startsWith("/media/")) return media(index, path.slice("/media/".length), res);
     if (path.startsWith("/thumb/")) return void thumb(index, path.slice("/thumb/".length), url.searchParams.get("v"), res);

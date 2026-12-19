@@ -78,6 +78,8 @@ The first adapters:
 5. **git:** commit dates, authors and the files each commit touched, so a
    timeline has dates for everything.
 
+Session logs and git are read since session 6. A `session-log` source makes one `session` entry a file, its ID from the file's name (`2026-11-02_session_9.md` is `session 9`, a suffix such as `_audio` makes `session 9 audio`) or else from a first heading `# Session 9: ...`, its date from the name or a `Date:` line, and its commits from the hashes that open the lines under a heading that says "Commits". Everything else a log says is a mention: a log reports that a ruling superseded another, it doesn't make it so. A `git` source runs `git log` in the project's folder (read-only, with an optional `limit`, default 2000, and optional `paths`) and makes one `commit` entry a commit, `in` the session whose log lists it, and `touches` the entries its files already are: a page, or the asset whose file it is. It makes no entry for a file nothing else names. Commits stay off the canvas, since a project's history runs to thousands, and the trace doesn't follow `touches`: a commit changed a file without being where it came from. A project in a subfolder of its repository reads only the commits under that folder.
+
 **Obsidian wikilinks are one more pattern,** `[[target]]` and
 `[[target|text]]`. The first project ruled for plain IDs, and asked that other
 ways of tagging be explored. A wikilink parser lets a project mix them, and a
@@ -152,6 +154,8 @@ filter, so a card, a row and a tile are the same entry.
 The graph and the board this design first listed are now two zoom levels of
 the canvas: far out it is the graph, close in on pictures it is the board.
 
+The timeline is built (session 6). An entry's date is the one the project writes; an entry that writes none is dated by the first commit whose version of its page has it. That history comes from git: every committed version of each register and decision log (up to `historyLimit`, default 500, a page), read in one `git cat-file --batch` and parsed the way the index parses the page now, gives each entry its first appearance and every change of its status, plus any change in the working tree no commit has yet. The server parses each version once and keeps it, so a new commit costs one more parse. On the page, each kind is a lane. A ruling, brief or inspiration is a line from when it was first seen to its last status change, with a mark at each change: filled once settled (accepted, done), hollow while open (proposed), struck through once superseded or rejected; the line between two marks takes the weight of the status it held. A session is a bar over the commits it lists, a commit a tick, anything else a dot. Rows are packed once, at the whole-range zoom, so zooming never shuffles them. The timeline shares the filter, the trace and the selection; selecting an entry rings what it links to, so a session lights its commits. Sections, files and makers have no date of their own and stay off it.
+
 **Rules the views keep,** from the research: positions never change on load
 and hand placement will always win; colour marks only kind (one Okabe-Ito hue
 per kind, as a stripe, dot or block, always beside an icon); status is shown
@@ -186,7 +190,8 @@ The first:
   uses no UI framework. The canvas is drawn with raw WebGL2 (two instanced
   draws: boxes and links), with a DOM overlay for text and pictures near the
   camera and flatbush for hit-testing. Tables use TanStack Virtual; three.js
-  turns models on the entry page.
+  turns models on the entry page. The timeline is one 2D canvas, drawn whole
+  on each change, since its marks number in the thousands at most.
 - **Pictures and models on the canvas** are drawn by WebGL too, since session
   2: thumbnails from the store in texture arrays, a 64 px tier for every card
   and a 256 px pool near the camera, one draw per array; model stills drawn in
@@ -224,7 +229,7 @@ The first:
    and hand links, done in session 5; then saved views and traces, and the
    store as a git repository.
 4. **The trace,** lit on the canvas. Done in session 3.
-5. **The timeline,** with git and session logs.
+5. **The timeline,** with git and session logs. Done in session 6.
 6. **The extension API, then hubs.**
 
 ## Open questions

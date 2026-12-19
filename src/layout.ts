@@ -3,18 +3,19 @@
 // the frames are arranged on the board. It is deterministic, so the same
 // project always lays out the same way and nothing moves between loads
 // (docs/research/canvas-first.md). Hand placement, kept in the store, comes on
-// top of this later and always wins.
+// top of this and always wins (src/placement.ts).
 
 import { forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY } from "d3-force";
 import type { Graph } from "./graph.ts";
 import type { Entry } from "./model.ts";
+import { HEADER, type Hand, PAD, frameBox } from "./placement.ts";
+
+export { HEADER, PAD };
 
 export const CARD_W = 240;
 export const CARD_H = 80;
 export const MEDIA_H = 220;
 export const GAP = 16;
-export const PAD = 24;
-export const HEADER = 44;
 export const GROUP_GAP = 120;
 
 export interface Box {
@@ -27,6 +28,8 @@ export interface Box {
 export interface Card extends Box {
   id: string;
   group: string;
+  /** Placed by hand. */
+  hand: boolean;
 }
 
 export interface Frame extends Box {
@@ -36,6 +39,13 @@ export interface Frame extends Box {
   /** The file entry this frame stands for, when there is one. */
   entry: string | null;
   members: number;
+  /** The anchor: where the layout, or the owner, put the frame's top-left, and its size there. */
+  ax: number;
+  ay: number;
+  aw: number;
+  ah: number;
+  /** Placed by hand. */
+  hand: boolean;
 }
 
 export interface Layout {
@@ -94,7 +104,9 @@ function line(e: Entry): number {
   return e.origin.lines?.[0] ?? 0;
 }
 
-export function layoutGraph(graph: Graph, placement: Placement = "shelf"): Layout {
+const NO_HAND: Hand = { frames: new Map(), cards: new Map() };
+
+export function layoutGraph(graph: Graph, placement: Placement = "shelf", hand: Hand = NO_HAND): Layout {
   const groups = new Map<string, Entry[]>();
   for (const entry of graph.entries.values()) {
     const g = groupOf(entry, graph);
@@ -120,6 +132,11 @@ export function layoutGraph(graph: Graph, placement: Placement = "shelf"): Layou
       y: 0,
       w: Math.max(pack.w, CARD_W) + PAD * 2,
       h: pack.h + PAD * 2 + HEADER,
+      ax: 0,
+      ay: 0,
+      aw: 0,
+      ah: 0,
+      hand: false,
     });
   }
   // Folders together, then by name, so neighbours on disk are neighbours here.
@@ -128,11 +145,33 @@ export function layoutGraph(graph: Graph, placement: Placement = "shelf"): Layou
   if (placement === "force") placeByForce(frames, graph);
   else placeOnShelves(frames);
 
+  // The owner's word beats the layout's: a frame where it was put, then each
+  // card at its offset in it, then the frame grown to hold its cards.
   const cards: Card[] = [];
   for (const frame of frames) {
-    for (const c of packed.get(frame.id)!.cards) {
-      cards.push({ id: c.id, group: frame.id, x: frame.x + PAD + c.x, y: frame.y + PAD + HEADER + c.y, w: CARD_W, h: c.h });
+    const put = hand.frames.get(frame.id);
+    if (put) {
+      frame.x = put.x;
+      frame.y = put.y;
+      frame.hand = true;
     }
+    Object.assign(frame, { ax: frame.x, ay: frame.y, aw: frame.w, ah: frame.h });
+    const members: Card[] = [];
+    for (const c of packed.get(frame.id)!.cards) {
+      const placed = hand.cards.get(c.id);
+      const mine = placed?.frame === frame.id;
+      members.push({
+        id: c.id,
+        group: frame.id,
+        x: mine ? frame.ax + placed.dx : frame.x + PAD + c.x,
+        y: mine ? frame.ay + placed.dy : frame.y + PAD + HEADER + c.y,
+        w: CARD_W,
+        h: c.h,
+        hand: mine,
+      });
+    }
+    Object.assign(frame, frameBox(frame, members));
+    cards.push(...members);
   }
   return { cards, frames, bounds: boundsOf(frames) };
 }

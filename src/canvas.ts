@@ -22,13 +22,16 @@ export interface CanvasData {
     model: (string | null)[];
     /** The key of the media the card shows (its picture, else its model), for thumbnail URLs. */
     key: (string | null)[];
+    /** 1 where the owner placed the card by hand. */
+    hand: number[];
     frame: number[];
     x: number[];
     y: number[];
     w: number[];
     h: number[];
   };
-  frames: { id: string; title: string; entry: string | null; members: number; x: number; y: number; w: number; h: number }[];
+  /** Each frame's box, and its anchor: where the layout or the owner put it, which a card's placement counts from. */
+  frames: { id: string; title: string; entry: string | null; members: number; x: number; y: number; w: number; h: number; ax: number; ay: number; aw: number; ah: number; hand: boolean }[];
   /**
    * Flat triples: from, to, relation. A non-negative end is a card index; a
    * negative one, -(i + 1), is frame i (a link to a page lands on its frame).
@@ -45,7 +48,7 @@ export function canvasData(graph: Graph, layout: Layout = layoutGraph(graph), ke
   const frameIndex = new Map<string, number>();
   layout.frames.forEach((f, i) => frameIndex.set(f.id, i));
 
-  const cards: CanvasData["cards"] = { id: [], title: [], kind: [], status: [], thumb: [], model: [], key: [], frame: [], x: [], y: [], w: [], h: [] };
+  const cards: CanvasData["cards"] = { id: [], title: [], kind: [], status: [], thumb: [], model: [], key: [], hand: [], frame: [], x: [], y: [], w: [], h: [] };
   layout.cards.forEach((c, i) => {
     const e = graph.entries.get(c.id)!;
     let k = kindIndex.get(e.kind);
@@ -63,6 +66,7 @@ export function canvasData(graph: Graph, layout: Layout = layoutGraph(graph), ke
     cards.model.push(e.media.find((m) => m.type === "model")?.path ?? null);
     const shown = cards.thumb[i] ?? cards.model[i];
     cards.key.push(shown ? keyOf(shown) : null);
+    cards.hand.push(c.hand ? 1 : 0);
     cards.frame.push(frameIndex.get(c.group)!);
     cards.x.push(Math.round(c.x));
     cards.y.push(Math.round(c.y));

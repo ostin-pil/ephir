@@ -206,3 +206,34 @@ describe("placement", () => {
     await place([{ kind: "card", id: "D-004", remove: true }], token);
   });
 });
+
+describe("the layout kept in the store", () => {
+  it("keeps where the layout put everything once the canvas is asked for", async () => {
+    const data = await (await get("/api/canvas")).json();
+    const kept = index.store.readLayout().records;
+    expect(kept.filter((r) => r.kind === "frame")).toHaveLength(data.frames.length);
+    expect(kept.filter((r) => r.kind === "card")).toHaveLength(data.cards.id.length);
+  });
+
+  it("lays out from what it kept, and lays the board out fresh when asked", async () => {
+    const store = new Store(DEMO, mkdtempSync(join(tmpdir(), "ephir-laid-")));
+    const fresh = new Index(DEMO, undefined, store).canvas();
+    const f = fresh.frames.find((x) => x.id === "docs/decisions.md")!;
+    store.writeLayout(store.readLayout().records.map((r) => (r.kind === "frame" && r.id === f.id ? { ...r, x: r.x + 5000 } : r)));
+
+    const kept = new Index(DEMO, undefined, store);
+    expect(kept.canvas().frames.find((x) => x.id === f.id)!.x).toBe(f.x + 5000);
+    const again = kept.relayout();
+    expect(again.frames.find((x) => x.id === f.id)!.x).toBe(f.x);
+    expect(store.readLayout().records.find((r) => r.id === f.id)).toMatchObject({ x: f.x });
+    rmSync(join(store.dir, ".."), { recursive: true, force: true });
+  });
+
+  it("lays out again only with the token", async () => {
+    const { token } = await (await get("/api/project")).json();
+    expect((await get("/api/relayout", { method: "POST" })).status).toBe(403);
+    const res = await get("/api/relayout", { method: "POST", headers: { "x-ephir-token": token } });
+    expect(res.status).toBe(200);
+    expect((await res.json()).cards.id.length).toBe(index.canvas().cards.id.length);
+  });
+});

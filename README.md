@@ -24,7 +24,7 @@ every link with the line it was read from.
 
 Pictures and 3D models show on the canvas too, drawn by WebGL from thumbnails that ephir makes once and keeps in its store, and the model under the pointer turns. Cards and frames can be dragged where you want them, and stay there across reloads and rebuilds. Press T on a card to trace it: the chain back to what it came from and forward to what it led to lights up on the canvas and narrows the table and the pictures. Notes and hand links in the store, and the timeline, come next.
 
-On the canvas, drag a card to move it, or a frame by its title; zoomed far out, drag anywhere in a frame. Drag the empty board, or hold Space or the middle button, to pan. Ctrl/Cmd+Z undoes a move, and the palette can put a card or its frame back where the layout puts it.
+On the canvas, drag a card to move it, or a frame by its title; zoomed far out, drag anywhere in a frame. Drag the empty board, or hold Space or the middle button, to pan. Ctrl/Cmd+Z undoes a move, and the palette can put a card or its frame back where the layout puts it. The layout itself holds still: a new entry goes to the foot of its frame and a new file's frame below the board, and nothing already there moves. "Lay the board out again" in the palette tidies everything into source order, keeping what you placed by hand.
 
 ## Running it
 

@@ -218,6 +218,13 @@ register(
     when: () => onWorkspace() && store.selected !== null && canvas.placed(store.selected).frame,
   },
   {
+    id: "relayout",
+    label: "Lay the board out again (keeps what you placed by hand)",
+    keys: [],
+    run: () => void canvas.relayout(),
+    when: () => onWorkspace() && current === "canvas",
+  },
+  {
     id: "escape",
     label: "Close, or clear the selection",
     keys: ["escape"],

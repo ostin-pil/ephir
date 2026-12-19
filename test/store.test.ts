@@ -51,6 +51,20 @@ describe("the store", () => {
     expect(store.readPlacement()).toMatchObject({ unreadable: 2 });
   });
 
+  it("keeps the layout beside placement, sorted the same way", () => {
+    const store = new Store("/work/laid", base);
+    expect(store.readLayout()).toEqual({ records: [], unreadable: 0 });
+    store.writeLayout([
+      { kind: "card", id: "D-2", frame: "docs/decisions.md", col: 1, seq: 0 },
+      { kind: "frame", id: "docs/decisions.md", x: 0, y: 120, w: 544, h: 364 },
+    ]);
+    const text = readFileSync(join(store.dir, "layout.jsonl"), "utf8");
+    expect(text.split("\n")[0]).toBe('{"kind":"frame","id":"docs/decisions.md","x":0,"y":120,"w":544,"h":364}');
+    writeFileSync(join(store.dir, "layout.jsonl"), `${text}{"kind":"card","id":"x","frame":"f","col":-1,"seq":0}\n`);
+    expect(store.readLayout()).toMatchObject({ records: [{ kind: "frame" }, { kind: "card" }], unreadable: 1 });
+    expect(store.readPlacement()).toEqual({ records: [], unreadable: 0 });
+  });
+
   it("can drop its cache, which is made again on demand", () => {
     const store = new Store("/work/fernhollow", base);
     store.writeThumb("0123456789abcdef", 64, Buffer.from("x"));

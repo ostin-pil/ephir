@@ -32,8 +32,8 @@ export interface Box {
 
 /** Coordinates are kept to whole units, and within a board no one could scroll past. */
 const LIMIT = 1e7;
-const coordinate = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= LIMIT;
-const name = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= 1000;
+export const coordinate = (v: unknown): v is number => typeof v === "number" && Number.isFinite(v) && Math.abs(v) <= LIMIT;
+export const name = (v: unknown): v is string => typeof v === "string" && v.length > 0 && v.length <= 1000;
 
 /** A record or change read from a file or a request, or null when it is not one. */
 export function parseChange(value: unknown): HandChange | null {
@@ -63,7 +63,7 @@ export function applyChanges(records: HandRecord[], changes: HandChange[]): Hand
 }
 
 /** Frames first, then cards, each by ID: one order, so the file diffs cleanly. */
-export function sortRecords(records: HandRecord[]): HandRecord[] {
+export function sortRecords<T extends { kind: "frame" | "card"; id: string }>(records: T[]): T[] {
   return records.sort((a, b) => (a.kind === b.kind ? (a.id < b.id ? -1 : a.id > b.id ? 1 : 0) : a.kind === "frame" ? -1 : 1));
 }
 

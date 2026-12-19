@@ -12,12 +12,16 @@ links you add, layouts) lives in a store of its own, outside the project.
 
 ## Status
 
-Step 1 of the plan in `docs/design.md` is built: the index and the entry page.
-ephir reads a project through its Markdown, register, decision-log and klin
-ledger adapters, resolves every ID, tag, wikilink and path to an entry, and
-serves a page that lists every entry and opens each one with its text, its
-pictures, and what it links to and what links to it, each link with the line
-it was read from. The trace, the graph, the timeline and the store come next.
+Steps 1 and 2 of the plan in `docs/design.md` are built. ephir reads a project
+through its Markdown, register, decision-log and klin ledger adapters and lays
+every entry out on a canvas: each page a frame, its entries cards inside. The
+canvas is drawn with WebGL, so ten thousand entries pan and zoom at the
+display's refresh rate. Select a card to see its links and open it in the
+inspector; Ctrl/Cmd+K finds any entry and flies to it. The same entries are a
+sortable table and a wall of pictures, with one shared filter and selection,
+and each entry has a full page with its text, pictures, turning 3D models and
+every link with the line it was read from. The store (hand placement, notes),
+the trace and the timeline come next.
 
 ## Running it
 
@@ -30,8 +34,15 @@ npm start                      # the demo project in demo/
 npm start -- path/to/project   # any project with an ephir.json
 ```
 
-Then open http://127.0.0.1:4870/. `npm run dev` serves the page through Vite
-instead, for working on it. `npm test` runs the tests.
+Then open http://127.0.0.1:4870/. Press `?` for the keyboard. `npm run dev`
+serves the page through Vite instead, for working on it. `npm test` runs the
+tests.
+
+To see it at scale, `node scripts/demo-large.ts` writes a made-up project of
+about 10,000 entries and 30,000 links to `.cache/demo-large`; serve that with
+`npm run dev -- .cache/demo-large` and open `/bench.html?r=webgl` (or
+`?r=pixi`) for the renderer bench. `node scripts/bench-layout.ts` times the
+layout engines.
 
 A project describes its sources in an `ephir.json` at its root; `demo/ephir.json`
 is an example. The demo project, Fernhollow, is made up, so the tests and

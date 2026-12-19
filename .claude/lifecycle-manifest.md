@@ -67,7 +67,7 @@ subject_max: 72
 
 # project knowledge & docs
 issues_file: knowledge/decisions/issues.md
-research_dir: research
+research_dir: docs/research
 reports_dir: reports
 jargon_terms: [JSONL, API, CLI, PR, TS]
 plan_doc: docs/design.md

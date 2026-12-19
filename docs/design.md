@@ -168,6 +168,11 @@ The first:
   draws: boxes and links), with a DOM overlay for text and pictures near the
   camera and flatbush for hit-testing. Tables use TanStack Virtual; three.js
   turns models on the entry page.
+- **Pictures and models on the canvas** are drawn by WebGL too, since session
+  2: thumbnails in texture arrays, one draw per array, model stills drawn by
+  one shared three.js renderer, and the hovered model turning live.
+  `docs/research/canvas-media.md` has the spike's numbers and what should
+  change before it ships (thumbnails kept in the store, two tiers).
 - **Why raw WebGL2 and the grouped layout,** measured on a generated
   10,000-entry, 30,000-link version of the demo (`scripts/demo-large.ts`,
   `scripts/bench-layout.ts`, `web/bench.html`):

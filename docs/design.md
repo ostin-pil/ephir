@@ -105,17 +105,42 @@ file for writing. A test walks every other module and fails if one does.
 
 ## The core views
 
-1. **The entry page.** One entry's text, its media, what it links to and what
-   links to it, grouped by relation, each link with its evidence. Everything
-   on the page is a link. This is the view the others open.
-2. **The trace.** From any entry, the chain back to the inspirations it comes
-   from and forward to the assets it shaped. For example: an asset, the ruling
-   that set how it is made, the section that describes it, the inspiration
-   behind that. It is also a path between any two entries.
-3. **The graph.** Every entry as a node, coloured by kind, filtered by kind,
-   status, date or a project's own fields. A node opens its entry page.
-4. **The timeline.** Rulings, sessions, assets and commits by date, in lanes by
+**The canvas comes first.** The owner asked for a Miro-like board as the main
+view, with grids and tables second; `docs/research/canvas-first.md` is the
+research behind how it is built. Every view shares one selection and one
+filter, so a card, a row and a tile are the same entry.
+
+1. **The canvas.** Every entry on one board. Each page is a frame and the
+   entries read from it are cards inside, in source order. What a card shows
+   follows its size on screen: a block of its kind's colour from afar, a title
+   line closer, the full card (kind, ID, status, title, picture) when it can be
+   read. Links are drawn for the selected card, styled by relation, and for
+   the hovered one in grey; everything else fades rather than hides. All links
+   at once are one key away, and look like what they are: a hairball.
+2. **The inspector.** A panel docked beside the canvas or the table, showing
+   the selected entry: its text, its picture, and its links, each of which
+   selects and flies to its target. It never opens on hover.
+3. **The entry page.** One entry in full: its text, its media (models turn),
+   and every link both ways with its evidence. The inspector and the canvas
+   open it; Back returns to the board where it was.
+4. **The table and the pictures.** The same entries as sortable rows, and the
+   entries with pictures as a wall. Filtering one filters all.
+5. **The trace.** From any entry, the chain back to the inspirations it comes
+   from and forward to the assets it shaped, drawn on the canvas as a lit path.
+6. **The timeline.** Rulings, sessions, assets and commits by date, in lanes by
    kind, with a ruling's status changes along it.
+
+The graph and the board this design first listed are now two zoom levels of
+the canvas: far out it is the graph, close in on pictures it is the board.
+
+**Rules the views keep,** from the research: positions never change on load
+and hand placement will always win; colour marks only kind (one Okabe-Ito hue
+per kind, as a stripe, dot or block, always beside an icon); status is shown
+by weight, border and strike-through, not hue; links are neutral until
+selected, told apart by line style; keyboard actions are instant, interface
+motion 120 to 180 ms, camera moves under 400 ms and stopped by any input; and
+every command is in one registry that feeds the shortcuts, the palette
+(Ctrl/Cmd+K) and the `?` help.
 
 ## Extensions
 
@@ -123,34 +148,59 @@ file for writing. A test walks every other module and fails if one does.
 is a folder with a manifest and a view module. It reads the same graph the
 core reads, through the same API, and writes only to its namespace.
 
-The first two:
+The first:
 
 - **Hubs.** A project names its hubs in its manifest: for a game, its
   characters, each with a name and aliases. A hub page gathers every entry that
   names the hub, grouped by kind: the inspirations, the rulings, the sections,
-  the pictures and the models. For a project built around a cast, it is
-  likely the view opened most.
-- **The board.** A wall of every entry's media: plates, concept frames and
-  models that turn, filtered by hub, kind or ruling. Cards can be arranged and
-  grouped, and the arrangement is the extension's own data.
+  the pictures and the models. On the canvas a hub can be a frame of its own.
+  For a project built around a cast, it is likely the view opened most.
 
 ## How it runs
 
-- **A local server** reads the project, builds the graph, watches the files
-  and rebuilds what changed, and serves the page. It binds to 127.0.0.1 and
-  every write carries the token the page was served with, as klin's desk does.
-- **Models turn in 3D** in the page (three.js). Pictures need no network.
-- **Recommended stack:** TypeScript end to end, a Node server, and the page
-  built with Vite. The first build session confirms this or picks otherwise.
+- **A local server** reads the project, builds the graph, lays it out, watches
+  the files and rebuilds what changed, and serves the page. It binds to
+  127.0.0.1, refuses any other Host, and every write will carry the token the
+  page was served with, as klin's desk does.
+- **The stack, settled in session 1:** TypeScript end to end; the server runs
+  from source under Node 24's type stripping; the page is built with Vite and
+  uses no UI framework. The canvas is drawn with raw WebGL2 (two instanced
+  draws: boxes and links), with a DOM overlay for text and pictures near the
+  camera and flatbush for hit-testing. Tables use TanStack Virtual; three.js
+  turns models on the entry page.
+- **Why raw WebGL2 and the grouped layout,** measured on a generated
+  10,000-entry, 30,000-link version of the demo (`scripts/demo-large.ts`,
+  `scripts/bench-layout.ts`, `web/bench.html`):
+
+  | Renderer, same scene | Frame interval p50/p90/p99 | Draw time p50/p90/p99 |
+  |---|---|---|
+  | raw WebGL2 | 3.3 / 3.4 / 3.5 ms | 0.0 / 0.1 / 0.3 ms |
+  | PixiJS v8 | 6.6 / 6.7 / 13.3 ms | 2.7 / 3.7 / 6.7 ms |
+
+  | Layout of every entry | Time |
+  |---|---|
+  | grouped, frames on shelves | 24 ms |
+  | grouped, frames by force | 1.0 s |
+  | d3-force over every entry | 19.6 s |
+  | dagre, elkjs (layered) | over 90 s, stopped |
+
+  Measured on one laptop with a fast GPU; run the bench on slower machines
+  before relying on the margin. TanStack Table's core was tried and dropped:
+  its version 9 needs a reactive store for vanilla use, more machinery than
+  sorting and filtering ten columns by hand.
 
 ## Building it
 
 1. **Index and the entry page,** over the demo project and then a real one:
-   the Markdown, register, decision-log and ledger adapters.
-2. **The trace and the graph.**
-3. **The timeline,** with git and session logs.
-4. **The store:** notes, hand links, layouts.
-5. **The extension API, then hubs, then the board.**
+   the Markdown, register, decision-log and ledger adapters. Done in
+   session 1.
+2. **The canvas, the inspector, the table and the pictures.** Done in
+   session 1.
+3. **The store:** hand placement on the canvas first, then notes, hand links
+   and saved views.
+4. **The trace,** lit on the canvas.
+5. **The timeline,** with git and session logs.
+6. **The extension API, then hubs.**
 
 ## Open questions
 
@@ -161,6 +211,8 @@ The first two:
 
 ## Settled
 
+- **The canvas is the main view,** with the table and the pictures second:
+  the owner, 2026-12-19.
 - **The name is `ephir`,** chosen by the owner on 2026-12-18 from
   `scripts/namegen.py`'s checks of variants of *efir*. It was free on PyPI,
   npm and GitHub that day.

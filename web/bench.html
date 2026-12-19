@@ -1,0 +1,17 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <title>ephir renderer bench</title>
+    <style>
+      html, body { margin: 0; height: 100%; font: 13px system-ui, sans-serif; }
+      #stage { position: fixed; inset: 0; width: 100%; height: 100%; display: block; }
+      #out { position: fixed; left: 12px; top: 12px; padding: 10px 12px; background: #fffd; border-radius: 8px; white-space: pre; font: 12px ui-monospace, Consolas, monospace; z-index: 2; }
+    </style>
+  </head>
+  <body>
+    <canvas id="stage"></canvas>
+    <div id="out">loading…</div>
+    <script type="module" src="./bench.ts"></script>
+  </body>
+</html>

@@ -1,0 +1,3 @@
+# Binary demo files: never touch their line endings.
+*.glb binary
+*.png binary

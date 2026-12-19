@@ -1,0 +1,26 @@
+# Scope and rules for ephir's prose gate.
+#
+# Scope is the user-facing docs. Out of scope: code, the demo project (made-up
+# content written to exercise the parsers), the manifests, the knowledge
+# trackers (record schemas) and session logs, which are working notes.
+#
+# hard-wrap is not enabled: these docs wrap at ~80 columns by choice. A PR body
+# is unwrapped and is scanned with the built-in ruleset.
+
+[scope]
+include = [
+  "README.md",
+  "docs/*.md",
+]
+
+[structural]
+enabled = [
+  "em-dash",
+  "ascii-arrow",
+  "not-X-but-Y",
+  "no-X-no-Y-just-Z",
+  "this-isnt-about-X",
+  "not-only-but",
+  "bold-colon-opener",
+  "ai-attribution",
+]

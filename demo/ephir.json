@@ -1,0 +1,11 @@
+{
+  "name": "Fernhollow",
+  "sources": [
+    { "adapter": "register", "kind": "inspiration", "id": "I-\\d{2}", "paths": ["docs/inspirations.md"] },
+    { "adapter": "decision-log", "id": "D-\\d{3}", "paths": ["docs/decisions.md"],
+      "statuses": ["proposed", "accepted", "superseded", "rejected"] },
+    { "adapter": "register", "kind": "brief", "id": "B\\d+", "paths": ["docs/briefs.md"] },
+    { "adapter": "klin-ledger", "paths": ["assets/ledger.jsonl"] },
+    { "adapter": "markdown", "paths": ["README.md", "docs/**/*.md"] }
+  ]
+}

@@ -1,0 +1,37 @@
+{
+  "name": "ephir",
+  "version": "0.0.1",
+  "private": true,
+  "description": "A local app that links a project's inspirations, decisions, documents, sessions and assets into one graph you can walk",
+  "license": "MIT",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "build": "tsc -p . && vite build",
+    "typecheck": "tsc -p .",
+    "test": "vitest run",
+    "start": "node src/server/main.ts",
+    "dev": "node src/server/main.ts --dev"
+  },
+  "dependencies": {
+    "@tanstack/virtual-core": "^3.22.2",
+    "d3-force": "^3.0.1",
+    "dompurify": "^3.5.1",
+    "flatbush": "^4.10.0",
+    "marked": "^18.4.2",
+    "three": "^0.187.0"
+  },
+  "devDependencies": {
+    "@dagrejs/dagre": "^3.1.5",
+    "@types/d3-force": "^3.0.10",
+    "@types/node": "^26.6.12",
+    "@types/three": "^0.187.0",
+    "elkjs": "^0.12.2",
+    "pixi.js": "^8.24.0",
+    "typescript": "^7.1.2",
+    "vite": "^8.4.4",
+    "vitest": "^5.1.2"
+  }
+}

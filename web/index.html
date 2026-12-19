@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>ephir</title>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='9' cy='16' r='5' fill='%23cc79a7'/%3E%3Ccircle cx='23' cy='9' r='4' fill='%23e69f00'/%3E%3Ccircle cx='23' cy='24' r='4' fill='%23009e73'/%3E%3Cpath d='M9 16 23 9M9 16l14 8' stroke='%23888' stroke-width='2'/%3E%3C/svg%3E" />
+  </head>
+  <body>
+    <header class="bar">
+      <a class="brand" href="#/canvas"><span class="mark" aria-hidden="true"></span>ephir</a>
+      <span class="project" id="project-name"></span>
+      <nav class="tabs" aria-label="Views">
+        <a href="#/canvas" data-view="canvas">Canvas <kbd>1</kbd></a>
+        <a href="#/table" data-view="table">Table <kbd>2</kbd></a>
+        <a href="#/pictures" data-view="pictures">Pictures <kbd>3</kbd></a>
+      </nav>
+      <input id="q" class="filter" type="search" placeholder="Filter by title or ID" aria-label="Filter entries" autocomplete="off" />
+      <button id="find" class="button find" type="button" title="Find an entry or a command">Find <kbd>Ctrl K</kbd></button>
+      <button id="help" class="tool" type="button" title="Keyboard shortcuts (?)" aria-label="Keyboard shortcuts">?</button>
+    </header>
+    <div id="workspace" class="workspace">
+      <div id="kinds" class="kinds" aria-label="Filter by kind"></div>
+      <div id="views" class="views"></div>
+    </div>
+    <main id="view" class="page" tabindex="-1" hidden></main>
+    <script type="module" src="./main.ts"></script>
+  </body>
+</html>

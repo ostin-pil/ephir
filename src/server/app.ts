@@ -7,6 +7,7 @@
 import { type FSWatcher, existsSync, readFileSync, statSync, watch } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { extname, join, relative, isAbsolute } from "node:path";
+import { type CanvasData, canvasData } from "../canvas.ts";
 import { type Graph, buildGraph, citations, entryPage, mediaPaths, summary } from "../graph.ts";
 import { type Manifest, loadManifest } from "../manifest.ts";
 import { Project } from "../project.ts";
@@ -60,6 +61,17 @@ export class Index {
     return loadManifest(this.project.root, this.manifestFile);
   }
 
+  private canvasCache: { graph: Graph; data: string } | null = null;
+
+  /** The canvas payload, laid out once per build of the graph. */
+  canvasJson(): string {
+    if (this.canvasCache?.graph !== this.graph) {
+      const data: CanvasData = canvasData(this.graph);
+      this.canvasCache = { graph: this.graph, data: JSON.stringify(data) };
+    }
+    return this.canvasCache.data;
+  }
+
   rebuild() {
     try {
       this.graph = buildGraph(this.project, this.manifest());
@@ -104,6 +116,7 @@ export function makeHandler(index: Index, options: AppOptions, port: () => numbe
 
     if (path === "/api/project") return json(res, projectInfo(index));
     if (path === "/api/entries") return json(res, [...index.graph.entries.values()].map(summary));
+    if (path === "/api/canvas") return send(res, 200, "application/json; charset=utf-8", index.canvasJson());
     if (path === "/api/entry") {
       const id = url.searchParams.get("id") ?? "";
       const page = entryPage(index.graph, id);

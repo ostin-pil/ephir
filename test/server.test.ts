@@ -34,6 +34,16 @@ describe("the server", () => {
     expect(body.citedBy.map((l: { other: { id: string } }) => l.other.id)).toEqual(["D-005"]);
   });
 
+  it("serves the canvas: every card placed, links as triples", async () => {
+    const res = await get("/api/canvas");
+    expect(res.status).toBe(200);
+    const data = await res.json();
+    expect(data.name).toBe("Fernhollow");
+    expect(data.cards.id.length).toBe(data.cards.x.length);
+    expect(data.links.length % 3).toBe(0);
+    expect(data.frames.length).toBeGreaterThan(3);
+  });
+
   it("says what the project holds", async () => {
     const info = await (await get("/api/project")).json();
     expect(info).toMatchObject({ name: "Fernhollow", unresolved: 1, problems: [] });

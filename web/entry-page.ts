@@ -1,11 +1,13 @@
 // The entry page: one entry's text, its media, and what it links to and what
-// links to it, each link with the line it was read from.
+// links to it, each link with the line it was read from. Below the text sit
+// the owner's note and the links they added by hand (web/annotate.ts).
 
 import DOMPurify from "dompurify";
 import { marked } from "marked";
 import type { EntryPage, LinkView } from "../src/graph.ts";
 import type { Entry, Evidence } from "../src/model.ts";
 import { slug } from "../src/slug.ts";
+import { handLinksBlock, noteBlock } from "./annotate.ts";
 import {
   type Child,
   RELATIONS,
@@ -37,7 +39,8 @@ export async function renderEntry(view: HTMLElement, id: string) {
   }
   const { entry, links } = page;
   const parents = links.filter((l) => l.relation === "in" && l.direction === "out");
-  const rest = links.filter((l) => !(l.relation === "in" && l.direction === "out"));
+  const rest = links.filter((l) => !(l.relation === "in" && l.direction === "out") && l.origin === "source");
+  const hand = links.filter((l) => l.origin === "store");
   const text = entry.text ? textBlock(entry) : null;
 
   view.replaceChildren(
@@ -50,6 +53,7 @@ export async function renderEntry(view: HTMLElement, id: string) {
       ),
       mediaBlock(entry, text),
       text,
+      h("section", { class: "own" }, noteBlock(entry.id, page.note), handLinksBlock(entry.id, hand)),
       linksBlock(rest, entry.id),
     ),
   );
@@ -82,10 +86,15 @@ function mediaBlock(entry: Entry, text: HTMLElement | null) {
 }
 
 export function textBlock(entry: Entry) {
-  const html = DOMPurify.sanitize(marked.parse(entry.text, { async: false, gfm: true }));
+  return markdownBlock(entry.text, entry.origin.file);
+}
+
+/** Markdown made safe, its links pointed at entries and its IDs linked. `file` is where relative paths start. */
+export function markdownBlock(text: string, file: string) {
+  const html = DOMPurify.sanitize(marked.parse(text, { async: false, gfm: true }));
   const body = h("div", { class: "text" });
   body.innerHTML = html;
-  rewriteRefs(body, entry.origin.file);
+  rewriteRefs(body, file);
   linkifyIds(body);
   return h("section", { class: "prose" }, body);
 }

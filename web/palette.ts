@@ -1,5 +1,6 @@
 // The command palette (Ctrl/Cmd+K): find any entry and fly to it, or run any
-// command. It opens instantly and acts on Enter; nothing in it animates.
+// command. It opens instantly and acts on Enter; nothing in it animates. With
+// `pick`, it finds entries only, to choose one (the other end of a hand link).
 
 import { allActions, keyLabel } from "./actions.ts";
 import { h, kindIcon, site, subtitle } from "./site.ts";
@@ -23,9 +24,10 @@ export function closePalette(): boolean {
   return true;
 }
 
-export function openPalette(go: (id: string) => void) {
+export function openPalette(go: (id: string) => void, opts: { pick?: string; skip?: string } = {}) {
   if (open) return;
-  const input = h("input", { class: "palette-input", type: "text", placeholder: "Find an entry, or type a command", "aria-label": "Find an entry or a command", autocomplete: "off", spellcheck: "false" });
+  const prompt = opts.pick ?? "Find an entry, or type a command";
+  const input = h("input", { class: "palette-input", type: "text", placeholder: prompt, "aria-label": prompt, autocomplete: "off", spellcheck: "false" });
   const list = h("ul", { class: "palette-list", role: "listbox" });
   const panel = h("div", { class: "palette", role: "dialog", "aria-label": "Command palette" }, input, list);
   const scrim = h("div", { class: "scrim" }, panel);
@@ -41,13 +43,16 @@ export function openPalette(go: (id: string) => void) {
 
   function search(q: string): Result[] {
     const needle = q.trim().toLowerCase();
-    const commands = allActions()
-      .filter((a) => a.palette !== false && (!needle || a.label.toLowerCase().includes(needle)))
-      .map((a): Result => ({ label: a.label, keys: a.keys, run: a.run }));
+    const commands = opts.pick
+      ? []
+      : allActions()
+          .filter((a) => a.palette !== false && (!needle || a.label.toLowerCase().includes(needle)))
+          .map((a): Result => ({ label: a.label, keys: a.keys, run: a.run }));
     if (!needle) return commands.slice(0, 8);
     // Entries: an exact ID first, then titles and IDs that start with the query, then any match.
     const scored: [number, Result][] = [];
     for (const e of site.entries) {
+      if (e.id === opts.skip) continue;
       const id = e.id.toLowerCase();
       const title = e.title.toLowerCase();
       let score = -1;

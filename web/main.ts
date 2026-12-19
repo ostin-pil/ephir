@@ -6,6 +6,7 @@
 import type { CanvasData } from "../src/canvas.ts";
 import type { Trace } from "../src/trace.ts";
 import { closeHelp, installKeys, keyLabel, register, toggleHelp } from "./actions.ts";
+import { editNoteIn, onHandLinks } from "./annotate.ts";
 import { type CanvasView, createCanvasView } from "./canvas-view.ts";
 import { disposeViewers, mountModels, renderEntry } from "./entry-page.ts";
 import { type GridView, createGridView } from "./grid-view.ts";
@@ -56,6 +57,23 @@ workspace.append(inspector.element);
 
 store.on("selection", () => inspector.show(store.selected === null ? null : data.cards.id[store.selected]!));
 store.on("trace", () => inspector.current() && inspector.show(inspector.current()));
+
+// A hand link added or removed: the board takes the server's new links, a lit
+// trace is walked again, and the view showing the entry draws it again.
+onHandLinks(async (links) => {
+  store.setLinks(links);
+  canvas.linksChanged();
+  const lit = store.trace?.data.root.id;
+  if (lit) {
+    const t = await getJson<Trace | { error: string }>(`/api/trace?id=${encodeURIComponent(lit)}`);
+    store.setTrace("error" in t ? null : t);
+  } else if (inspector.current()) inspector.show(inspector.current());
+  if (location.hash.startsWith("#/e/")) {
+    const y = window.scrollY;
+    await route();
+    window.scrollTo(0, y);
+  }
+});
 
 /** Lights the trace of an entry, or clears it when that entry's trace is already lit. */
 async function toggleTrace(id: string) {
@@ -199,6 +217,13 @@ register(
     when: () => onWorkspace() && store.selected !== null,
   },
   { id: "trace-clear", label: "Clear the trace", keys: [], run: () => store.setTrace(null), when: () => store.trace !== null },
+  {
+    id: "note",
+    label: "Write a note on this entry",
+    keys: ["n"],
+    run: () => void (onWorkspace() ? editNoteIn(inspector.element) : editNoteIn(page)),
+    when: () => (onWorkspace() ? inspector.current() !== null : !!page.querySelector(".note-block")),
+  },
   { id: "open", label: "Open the selected entry's page", keys: ["enter"], run: () => openId(data.cards.id[store.selected!]!), when: () => onWorkspace() && store.selected !== null },
   { id: "filter", label: "Filter by title or ID", keys: ["mod+f"], run: () => filterInput.focus(), when: onWorkspace },
   { id: "undo", label: "Undo the last move", keys: ["mod+z"], run: () => canvas.undo(), when: () => onWorkspace() && current === "canvas" },

@@ -1,8 +1,9 @@
-// The canvas renderer: raw WebGL2, two instanced draws. Boxes (frames and
-// cards) are rounded rectangles with a border and a kind stripe; links are
-// screen-width quads, solid, dashed or dotted. Geometry is uploaded once;
-// panning and zooming only change two uniforms, so a frame costs the same
-// whatever the camera does.
+// The canvas renderer: raw WebGL2, instanced draws. Boxes (frames and cards)
+// are rounded rectangles with a border and a kind stripe; links are
+// screen-width quads, solid, dashed or dotted; pictures are rounded quads
+// that sample one layer of a texture array each, so every picture on the board
+// draws in one call per array. Geometry is uploaded once; panning and zooming
+// only change two uniforms, so a frame costs the same whatever the camera does.
 
 export interface Camera {
   /** World point at the top-left of the view. */
@@ -36,6 +37,21 @@ export interface LineInstance {
   style: number;
   /** Width in screen pixels. */
   width: number;
+}
+
+export interface PictureInstance {
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  /** A slot of the PictureArrays the layer draws from. */
+  slot: number;
+  /** How much of the layer's width and height the picture fills: its aspect. */
+  u: number;
+  v: number;
+  alpha: number;
+  /** Corner radius in screen pixels. */
+  radius: number;
 }
 
 const BOX_VS = `#version 300 es
@@ -110,6 +126,115 @@ void main() {
   outColour = vColour;
 }`;
 
+const PICTURE_VS = `#version 300 es
+layout(location=0) in vec2 corner;
+layout(location=1) in vec4 rect;
+layout(location=2) in vec4 slot;   // layer, u, v, alpha
+layout(location=3) in float radius;
+uniform vec3 cam;
+uniform vec2 view;
+out vec2 vPx; out vec2 vHalf; out vec2 vUV; out vec2 vUsed; out float vAlpha; out float vRadius;
+flat out float vLayer;
+void main() {
+  vec2 world = rect.xy + corner * rect.zw;
+  vec2 screen = (world - cam.xy) * cam.z;
+  gl_Position = vec4(screen / view * 2.0 - 1.0, 0.0, 1.0);
+  gl_Position.y = -gl_Position.y;
+  vHalf = rect.zw * cam.z * 0.5;
+  vPx = (corner - 0.5) * rect.zw * cam.z;
+  vUV = corner; vUsed = slot.yz; vAlpha = slot.w; vLayer = slot.x; vRadius = radius;
+}`;
+
+const PICTURE_FS = `#version 300 es
+precision highp float;
+precision highp sampler2DArray;
+uniform sampler2DArray pics;
+uniform float minPx;  // on-screen width below which pictures fade out
+in vec2 vPx; in vec2 vHalf; in vec2 vUV; in vec2 vUsed; in float vAlpha; in float vRadius;
+flat in float vLayer;
+out vec4 outColour;
+void main() {
+  float r = min(vRadius, min(vHalf.x, vHalf.y));
+  vec2 q = abs(vPx) - vHalf + r;
+  float d = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+  float alpha = clamp(0.5 - d, 0.0, 1.0) * vAlpha * smoothstep(minPx, minPx * 1.6, vHalf.x * 2.0);
+  if (alpha <= 0.0) discard;
+  // Cover the box: crop the picture to the box's aspect, centred.
+  float pic = vUsed.x / vUsed.y;
+  float box = vHalf.x / vHalf.y;
+  vec2 uv = vUV - 0.5;
+  if (box > pic) uv.y *= pic / box; else uv.x *= box / pic;
+  uv = (uv + 0.5) * vUsed;
+  vec4 c = texture(pics, vec3(uv, vLayer));
+  outColour = vec4(c.rgb, c.a * alpha);
+}`;
+
+/**
+ * Picture storage: texture arrays of square layers with their own mip levels,
+ * created a chunk at a time as slots are asked for, so a board with forty
+ * pictures does not pay for ten thousand. A slot is a chunk and a layer.
+ */
+export class PictureArrays {
+  readonly size: number;
+  readonly levels: number;
+  readonly chunkLayers: number;
+  readonly maxChunks: number;
+  readonly textures: WebGLTexture[] = [];
+  private gl: WebGL2RenderingContext;
+
+  constructor(gl: WebGL2RenderingContext, opts: { size: number; chunkLayers: number; maxChunks: number; levels?: number }) {
+    this.gl = gl;
+    this.size = opts.size;
+    this.levels = opts.levels ?? Math.floor(Math.log2(opts.size)) - 2;
+    this.chunkLayers = Math.min(opts.chunkLayers, gl.getParameter(gl.MAX_ARRAY_TEXTURE_LAYERS) as number);
+    this.maxChunks = opts.maxChunks;
+  }
+
+  get capacity() {
+    return this.chunkLayers * this.maxChunks;
+  }
+
+  /** Bytes of GPU memory the chunks made so far hold, mip levels included. */
+  get bytes() {
+    let perLayer = 0;
+    for (let l = 0; l < this.levels; l++) perLayer += Math.max(1, this.size >> l) ** 2 * 4;
+    return perLayer * this.chunkLayers * this.textures.length;
+  }
+
+  chunkOf(slot: number) {
+    return Math.floor(slot / this.chunkLayers);
+  }
+
+  private texture(chunk: number): WebGLTexture {
+    const gl = this.gl;
+    while (this.textures.length <= chunk) {
+      const t = gl.createTexture()!;
+      gl.bindTexture(gl.TEXTURE_2D_ARRAY, t);
+      gl.texStorage3D(gl.TEXTURE_2D_ARRAY, this.levels, gl.RGBA8, this.size, this.size, this.chunkLayers);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+      gl.texParameteri(gl.TEXTURE_2D_ARRAY, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+      this.textures.push(t);
+    }
+    return this.textures[chunk]!;
+  }
+
+  /** Writes one mip level of a slot, from its top-left corner. */
+  upload(slot: number, level: number, source: TexImageSource, width: number, height: number) {
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.texture(this.chunkOf(slot)));
+    gl.texSubImage3D(gl.TEXTURE_2D_ARRAY, level, 0, 0, slot % this.chunkLayers, width, height, 1, gl.RGBA, gl.UNSIGNED_BYTE, source);
+  }
+
+  /** Rebuilds every mip level of a chunk from its level 0; cheap only for small chunks. */
+  generateMipmaps(chunk: number) {
+    const gl = this.gl;
+    gl.bindTexture(gl.TEXTURE_2D_ARRAY, this.texture(chunk));
+    gl.generateMipmap(gl.TEXTURE_2D_ARRAY);
+  }
+}
+
 function compile(gl: WebGL2RenderingContext, vs: string, fs: string): WebGLProgram {
   const program = gl.createProgram()!;
   for (const [type, src] of [[gl.VERTEX_SHADER, vs], [gl.FRAGMENT_SHADER, fs]] as const) {
@@ -134,14 +259,23 @@ interface Batch {
 /** Floats per instance. */
 const BOX_STRIDE = 4 + 4 + 4 + 4 + 1;
 const LINE_STRIDE = 4 + 4 + 2;
+const PICTURE_STRIDE = 4 + 4 + 1;
+
+type Layer =
+  | { kind: "box" | "line"; batch: Batch }
+  /** One batch per texture chunk, since a draw samples one array. */
+  | { kind: "picture"; batch: Batch; chunks: { chunk: number; batch: Batch }[]; arrays: PictureArrays | null };
 
 export class GLRenderer {
   readonly gl: WebGL2RenderingContext;
   private boxProgram: WebGLProgram;
   private lineProgram: WebGLProgram;
+  private pictureProgram: WebGLProgram;
   private quad: WebGLBuffer;
-  /** Layers draw in order: each is either boxes or lines. */
-  private layers = new Map<string, { kind: "box" | "line"; batch: Batch }>();
+  /** Layers draw in order: each is boxes, lines or pictures. */
+  private layers = new Map<string, Layer>();
+  /** On-screen card width below which pictures fade out to the kind's block. */
+  pictureMinPx = 20;
   private order: string[] = [];
   background: RGBA = [0.97, 0.965, 0.95, 1];
 
@@ -154,6 +288,7 @@ export class GLRenderer {
     this.gl = gl;
     this.boxProgram = compile(gl, BOX_VS, BOX_FS);
     this.lineProgram = compile(gl, LINE_VS, LINE_FS);
+    this.pictureProgram = compile(gl, PICTURE_VS, PICTURE_FS);
     this.quad = gl.createBuffer()!;
     gl.bindBuffer(gl.ARRAY_BUFFER, this.quad);
     gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([0, 0, 1, 0, 0, 1, 1, 1]), gl.STATIC_DRAW);
@@ -197,6 +332,33 @@ export class GLRenderer {
     this.setLayer(name, "line", this.makeBatch(LINE_STRIDE, [[1, 4], [2, 4], [3, 2]], data));
   }
 
+  /** Sets a layer of pictures drawn from `arrays`, replacing any layer of that name. */
+  setPictures(name: string, pictures: PictureInstance[], arrays: PictureArrays | null) {
+    const byChunk = new Map<number, PictureInstance[]>();
+    for (const p of pictures) {
+      const chunk = arrays!.chunkOf(p.slot);
+      let list = byChunk.get(chunk);
+      if (!list) byChunk.set(chunk, (list = []));
+      list.push(p);
+    }
+    const chunks = [...byChunk].map(([chunk, list]) => {
+      const data = new Float32Array(list.length * PICTURE_STRIDE);
+      list.forEach((p, i) => data.set([p.x, p.y, p.w, p.h, p.slot % arrays!.chunkLayers, p.u, p.v, p.alpha, p.radius], i * PICTURE_STRIDE));
+      return { chunk, batch: this.makeBatch(PICTURE_STRIDE, [[1, 4], [2, 4], [3, 1]], data) };
+    });
+    const old = this.layers.get(name);
+    if (old?.kind === "picture") for (const c of old.chunks) this.freeBatch(c.batch);
+    else if (old) this.freeBatch(old.batch);
+    else this.order.push(name);
+    const empty = { vao: null!, buffer: null!, count: pictures.length, data: new Float32Array(0) };
+    this.layers.set(name, { kind: "picture", batch: empty, chunks, arrays });
+  }
+
+  private freeBatch(batch: Batch) {
+    if (batch.buffer) this.gl.deleteBuffer(batch.buffer);
+    if (batch.vao) this.gl.deleteVertexArray(batch.vao);
+  }
+
   /** Changes the fill and border alpha of boxes in a layer, as fading does, without rebuilding it. */
   setBoxAlpha(name: string, alpha: (i: number) => number) {
     const layer = this.layers.get(name);
@@ -214,10 +376,9 @@ export class GLRenderer {
 
   private setLayer(name: string, kind: "box" | "line", batch: Batch) {
     const old = this.layers.get(name);
-    if (old) {
-      this.gl.deleteBuffer(old.batch.buffer);
-      this.gl.deleteVertexArray(old.batch.vao);
-    } else this.order.push(name);
+    if (old?.kind === "picture") for (const c of old.chunks) this.freeBatch(c.batch);
+    else if (old) this.freeBatch(old.batch);
+    else this.order.push(name);
     this.layers.set(name, { kind, batch });
   }
 
@@ -245,6 +406,22 @@ export class GLRenderer {
     for (const name of this.order) {
       const layer = this.layers.get(name)!;
       if (layer.batch.count === 0) continue;
+      if (layer.kind === "picture") {
+        if (!layer.arrays) continue;
+        const program = this.pictureProgram;
+        gl.useProgram(program);
+        gl.uniform3f(gl.getUniformLocation(program, "cam"), camera.x, camera.y, camera.scale);
+        gl.uniform2f(gl.getUniformLocation(program, "view"), width, height);
+        gl.uniform1f(gl.getUniformLocation(program, "minPx"), this.pictureMinPx);
+        gl.uniform1i(gl.getUniformLocation(program, "pics"), 0);
+        gl.activeTexture(gl.TEXTURE0);
+        for (const { chunk, batch } of layer.chunks) {
+          gl.bindTexture(gl.TEXTURE_2D_ARRAY, layer.arrays.textures[chunk] ?? null);
+          gl.bindVertexArray(batch.vao);
+          gl.drawArraysInstanced(gl.TRIANGLE_STRIP, 0, 4, batch.count);
+        }
+        continue;
+      }
       const program = layer.kind === "box" ? this.boxProgram : this.lineProgram;
       gl.useProgram(program);
       gl.uniform3f(gl.getUniformLocation(program, "cam"), camera.x, camera.y, camera.scale);

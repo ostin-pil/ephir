@@ -18,6 +18,8 @@ export interface CanvasData {
     kind: number[];
     status: (string | null)[];
     thumb: (string | null)[];
+    /** The card's first model, drawn as a still where it has no picture. */
+    model: (string | null)[];
     frame: number[];
     x: number[];
     y: number[];
@@ -40,7 +42,7 @@ export function canvasData(graph: Graph, layout: Layout = layoutGraph(graph)): C
   const frameIndex = new Map<string, number>();
   layout.frames.forEach((f, i) => frameIndex.set(f.id, i));
 
-  const cards: CanvasData["cards"] = { id: [], title: [], kind: [], status: [], thumb: [], frame: [], x: [], y: [], w: [], h: [] };
+  const cards: CanvasData["cards"] = { id: [], title: [], kind: [], status: [], thumb: [], model: [], frame: [], x: [], y: [], w: [], h: [] };
   layout.cards.forEach((c, i) => {
     const e = graph.entries.get(c.id)!;
     let k = kindIndex.get(e.kind);
@@ -55,6 +57,7 @@ export function canvasData(graph: Graph, layout: Layout = layoutGraph(graph)): C
     cards.kind.push(k);
     cards.status.push(e.status ?? null);
     cards.thumb.push(e.media.find((m) => m.type === "image")?.path ?? null);
+    cards.model.push(e.media.find((m) => m.type === "model")?.path ?? null);
     cards.frame.push(frameIndex.get(c.group)!);
     cards.x.push(Math.round(c.x));
     cards.y.push(Math.round(c.y));

@@ -3,13 +3,15 @@
 // WebGL draws every frame and card, whatever the zoom. A DOM overlay adds what
 // needs real text, chosen by how big a card is on screen: nothing when cards
 // are specks, a title line when they are small, the full card when they are
-// readable. While the camera moves the overlay only follows by one CSS
-// transform; it is rebuilt when the camera settles. Links are drawn for the
+// readable. Pictures and model stills are drawn by WebGL too (web/media.ts),
+// and the model under the pointer turns. While the camera moves the overlay
+// only follows by one CSS transform; it is rebuilt when the camera settles. Links are drawn for the
 // selected or hovered card only, unless all are asked for.
 
 import Flatbush from "flatbush";
 import type { CanvasData } from "../src/canvas.ts";
 import { type Camera, GLRenderer, type LineInstance, type RGBA, rgba } from "./gl.ts";
+import { CanvasMedia, type MediaStats } from "./media.ts";
 import { dark, h, kindColour, kindIcon, mediaUrl, statusPill } from "./site.ts";
 import { store } from "./state.ts";
 
@@ -19,6 +21,8 @@ const FULL_AT = 210;
 /** The most DOM cards the overlay will hold before it stops adding titles. */
 const OVERLAY_BUDGET = 1400;
 const SETTLE_MS = 110;
+/** On-screen card width from which the model under the pointer turns live. */
+const LIVE_AT = 100;
 const FLY_MS = 320;
 
 /** How each relation is drawn, in CANVAS_RELATIONS order. */
@@ -43,6 +47,8 @@ export interface CanvasView {
   resized(): void;
   /** The current camera and view size, for debugging and tests. */
   state(): { camera: Camera; width: number; height: number };
+  /** What the media layer holds and how long it took, for debugging and benches. */
+  media(): MediaStats;
 }
 
 export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) => void; onFrame: (entry: string) => void }): CanvasView {
@@ -61,6 +67,10 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
   linksButton.addEventListener("click", () => view.toggleAllLinks());
 
   const gl = new GLRenderer(glCanvas);
+  const media = new CanvasMedia(gl, data, () => {
+    buildPictures();
+    request();
+  });
   const c = data.cards;
   const n = c.id.length;
 
@@ -98,6 +108,8 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
       "cards",
       c.id.map((_, i) => ({ x: c.x[i]!, y: c.y[i]!, w: c.w[i]!, h: c.h[i]!, fill: theme.card, border: theme.cardBorder, stripe: rgba(kindColour(data.kinds[c.kind[i]!]!)), radius: 8 })),
     );
+    gl.setPictures("pictures", [], media.arrays);
+    gl.setPictures("live", [], null);
     gl.setLines("focus", []);
     gl.setBoxes("ring", []);
     if (showAll) buildAllLinks();
@@ -143,18 +155,37 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
   }
 
   /** Showcase: what is not selected, not a neighbour or not matching the filter fades rather than hides. */
-  function applyFade() {
+  function cardAlpha(): (i: number) => number {
     const sel = store.selected;
     const near = sel === null ? null : store.neighbours(sel);
     const filtering = store.filtering();
-    gl.setBoxAlpha("cards", (i) => {
+    return (i) => {
       let a = 1;
       if (filtering && !store.matches(i)) a = 0.12;
       if (near && i !== sel && !near.has(i)) a = Math.min(a, 0.22);
       return a;
-    });
+    };
+  }
+
+  function applyFade() {
+    gl.setBoxAlpha("cards", cardAlpha());
+    buildPictures();
     request();
     scheduleOverlay(0);
+  }
+
+  function buildPictures() {
+    const alpha = cardAlpha();
+    gl.setPictures("pictures", media.instances(alpha), media.arrays);
+    const live = media.liveInstance(alpha);
+    gl.setPictures("live", live.pictures, live.arrays);
+  }
+
+  /** The hovered card's model turns once the card is big enough to see it turn. */
+  function updateLive() {
+    const hov = store.hovered;
+    const big = hov !== null && c.w[hov]! * camera.scale >= LIVE_AT;
+    media.setLive(big ? hov : null, dark() ? "#2e2d35" : "#ffffff");
   }
 
   // Drawing.
@@ -218,6 +249,14 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
     }
 
     const cw = 240 * s;
+    // Thumbnails for the cards on screen and a margin round them, nearest the centre first.
+    if (cw >= gl.pictureMinPx) {
+      const mx = (x1 - x0) * 0.5, my = (y1 - y0) * 0.5;
+      const cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+      const d = (i: number) => (c.x[i]! + c.w[i]! / 2 - cx) ** 2 + (c.y[i]! + c.h[i]! / 2 - cy) ** 2;
+      media.want(cardIndex.search(x0 - mx, y0 - my, x1 + mx, y1 + my).filter((i) => media.has(i)).sort((a, b) => d(a) - d(b)));
+    } else media.want([]);
+    updateLive();
     if (cw >= TITLE_AT) {
       const visible = cardIndex.search(x0, y0, x1, y1);
       const full = cw >= FULL_AT;
@@ -242,10 +281,9 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
     return "";
   }
 
+  /** A title card leaves its picture to WebGL; only its title is DOM. */
   function titleCard(i: number): HTMLElement {
-    const thumb = c.thumb[i];
-    return h("div", { class: `ocard ocard-title${thumb ? " ocard-media" : ""}${dimClass(i)}`, style: boxStyle(i), "data-i": String(i) },
-      thumb ? h("img", { src: mediaUrl(thumb), alt: "", loading: "lazy", decoding: "async" }) : null,
+    return h("div", { class: `ocard ocard-title${media.has(i) ? " ocard-media" : ""}${dimClass(i)}`, style: boxStyle(i), "data-i": String(i) },
       h("span", { class: "otitle" }, c.title[i]!),
     );
   }
@@ -255,7 +293,8 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
     const thumb = c.thumb[i];
     const id = c.id[i]!;
     const showId = !id.includes("#") && !id.includes("/") && id !== c.title[i];
-    return h("div", { class: `ocard ocard-full${thumb ? " ocard-media" : ""}${dimClass(i)}`, style: boxStyle(i), "data-i": String(i) },
+    // Close in, a picture is shown at full resolution over its thumbnail.
+    return h("div", { class: `ocard ocard-full${media.has(i) ? " ocard-media" : ""}${dimClass(i)}`, style: boxStyle(i), "data-i": String(i) },
       thumb ? h("img", { src: mediaUrl(thumb), alt: "", loading: "lazy", decoding: "async" }) : null,
       h("div", { class: "obody" },
         h("div", { class: "ometa" }, kindIcon(kind), showId ? h("code", {}, id) : null, statusPill(c.status[i] ?? undefined)),
@@ -399,6 +438,7 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
   store.on("hover", () => {
     element.style.cursor = store.hovered !== null ? "pointer" : "";
     updateFocus();
+    updateLive();
   });
   store.on("filter", applyFade);
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
@@ -432,6 +472,7 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
     },
     allLinks: () => showAll,
     state: () => ({ camera: { ...camera }, ...viewSize() }),
+    media: () => media.report(),
     resized() {
       request();
       scheduleOverlay(SETTLE_MS);

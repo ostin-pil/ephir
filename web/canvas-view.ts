@@ -67,6 +67,8 @@ export interface CanvasView {
   /** Returns a card, or its frame, to where the layout puts it. */
   unplaceCard(card: number): void;
   unplaceFrame(card: number): void;
+  /** Lays the board out fresh, forgetting where the layout put things; hand placement stays. */
+  relayout(): Promise<void>;
   /** Whether a card, or its frame, was placed by hand. */
   placed(card: number): { card: boolean; frame: boolean };
 }
@@ -624,9 +626,13 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
     } catch (err) {
       // The board is no longer what the server keeps: show the server's.
       console.warn(`ephir: a move was not kept: ${(err as Error).message}`);
-      const fresh = (await (await fetch("/api/canvas")).json()) as CanvasData;
-      apply({ frames: fresh.frames, cards: fresh.cards.id.map((id, i) => ({ id, x: fresh.cards.x[i]!, y: fresh.cards.y[i]!, hand: fresh.cards.hand[i] === 1 })), bounds: fresh.bounds });
+      applyAll((await (await fetch("/api/canvas")).json()) as CanvasData);
     }
+  }
+
+  /** Draws a whole canvas payload over this one: every frame and card where it now is. */
+  function applyAll(fresh: CanvasData) {
+    apply({ frames: fresh.frames, cards: fresh.cards.id.map((id, i) => ({ id, x: fresh.cards.x[i]!, y: fresh.cards.y[i]!, hand: fresh.cards.hand[i] === 1 })), bounds: fresh.bounds });
   }
 
   function apply(placed: Placed) {
@@ -751,6 +757,12 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
     unplaceFrame(i) {
       const f = c.frame[i]!;
       if (data.frames[f]!.hand) unplace([{ kind: "frame", id: data.frames[f]!.id, remove: true }], [frameRecord(f)]);
+    },
+    async relayout() {
+      const res = await fetch("/api/relayout", { method: "POST", headers: { "X-Ephir-Token": site.info.token } });
+      if (!res.ok) return console.warn(`ephir: the board was not laid out again: status ${res.status}`);
+      applyAll((await res.json()) as CanvasData);
+      view.fit();
     },
     placed: (i) => ({ card: c.hand[i] === 1, frame: data.frames[c.frame[i]!]!.hand }),
     resized() {

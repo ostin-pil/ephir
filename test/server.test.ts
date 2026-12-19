@@ -53,6 +53,15 @@ describe("the server", () => {
     expect(data.frames.length).toBeGreaterThan(3);
   });
 
+  it("answers the trace, and 404 for an ID nothing defines", async () => {
+    const res = await get("/api/trace?id=plate-01");
+    expect(res.status).toBe(200);
+    const t = await res.json();
+    expect(t.root.id).toBe("plate-01");
+    expect(t.back.map((n: { id: string }) => n.id)).toContain("I-03");
+    expect((await get("/api/trace?id=D-009")).status).toBe(404);
+  });
+
   it("says what the project holds", async () => {
     const info = await (await get("/api/project")).json();
     expect(info).toMatchObject({ name: "Fernhollow", unresolved: 1, problems: [] });

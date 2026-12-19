@@ -3,8 +3,10 @@
 // and fly to it when the target is on the board, and open its page otherwise.
 
 import type { EntryPage, LinkView } from "../src/graph.ts";
+import type { TraceNode } from "../src/trace.ts";
 import { textBlock } from "./entry-page.ts";
 import { RELATIONS, RELATION_ORDER, entryHref, getJson, h, kindIcon, mediaUrl, rank, statusPill, subtitle } from "./site.ts";
+import { store } from "./state.ts";
 
 export interface Inspector {
   element: HTMLElement;
@@ -12,7 +14,7 @@ export interface Inspector {
   current(): string | null;
 }
 
-export function createInspector(opts: { onGo: (id: string) => boolean; onOpen: (id: string) => void; onClose: () => void }): Inspector {
+export function createInspector(opts: { onGo: (id: string) => boolean; onOpen: (id: string) => void; onTrace: (id: string) => void; onClose: () => void }): Inspector {
   const body = h("div", { class: "inspector-body" });
   const close = h("button", { class: "tool inspector-close", type: "button", title: "Close (Esc)", "aria-label": "Close" }, "×");
   const element = h("aside", { class: "inspector", "aria-label": "Selected entry", hidden: "" }, close, body);
@@ -39,6 +41,9 @@ export function createInspector(opts: { onGo: (id: string) => boolean; onOpen: (
     const { entry, links } = page;
     const open = h("button", { class: "button primary", type: "button", title: "Open the full page (Enter)" }, "Open page");
     open.addEventListener("click", () => opts.onOpen(entry.id));
+    const traced = store.trace?.data.root.id === entry.id;
+    const traceButton = h("button", { class: "tool", type: "button", "aria-pressed": String(traced), title: traced ? "Clear the trace (T)" : "Light where it came from and what it led to (T)" }, "Trace");
+    traceButton.addEventListener("click", () => opts.onTrace(entry.id));
     const sub = subtitle(entry);
     const image = entry.media.find((m) => m.type === "image");
     const model = entry.media.find((m) => m.type === "model");
@@ -61,7 +66,8 @@ export function createInspector(opts: { onGo: (id: string) => boolean; onOpen: (
       image ? h("img", { class: "insp-image", src: mediaUrl(image.path), alt: image.alt ?? "" }) : null,
       model ? h("p", { class: "insp-note" }, "Has a 3D model: open the page to turn it.") : null,
       entry.text ? h("div", { class: "insp-text" }, textBlock(entry)) : null,
-      h("div", { class: "insp-actions" }, open),
+      h("div", { class: "insp-actions" }, open, traceButton),
+      ...traceParts(entry.id),
       ...[...groups.keys()]
         .sort((a, b) => order(a) - order(b))
         .map((key) => {
@@ -84,6 +90,33 @@ export function createInspector(opts: { onGo: (id: string) => boolean; onOpen: (
     ];
     body.replaceChildren(...parts.filter((p): p is Node | string => p !== null));
     body.scrollTop = 0;
+  }
+
+  /** The chain, when this is the trace's root; where it sits on the trace, when it is on one. */
+  function traceParts(id: string): HTMLElement[] {
+    const t = store.trace?.data;
+    if (!t) return [];
+    if (t.root.id !== id) {
+      const node = t.back.find((n) => n.id === id) ?? t.forward.find((n) => n.id === id);
+      if (!node) return [];
+      const way = t.back.includes(node) ? "back" : "forward";
+      const steps = node.step === 1 ? "One step" : `${node.step} steps`;
+      return [h("p", { class: "insp-note" }, `${steps} ${way} on the trace of `, h("a", { href: entryHref(t.root.id) }, t.root.title), ".")];
+    }
+    const list = (label: string, nodes: TraceNode[], none: string) =>
+      h("section", { class: "insp-rel insp-trace" },
+        h("h3", {}, label, h("span", { class: "count" }, String(nodes.length))),
+        nodes.length
+          ? h("ul", {},
+              ...nodes.slice(0, 60).map((n) => h("li", {},
+                h("a", { href: entryHref(n.id), title: n.title }, h("span", { class: "step", title: n.step === 1 ? "one step" : `${n.step} steps` }, String(n.step)), kindIcon(n.kind), h("span", {}, n.title)))),
+              nodes.length > 60 ? h("li", { class: "more-note" }, `and ${nodes.length - 60} more, in the table`) : null)
+          : h("p", { class: "empty" }, none),
+      );
+    return [
+      list("Trace: comes from", t.back, "Nothing: no link leads back from here."),
+      list("Trace: led to", t.forward, "Nothing links to this yet."),
+    ];
   }
 
   return {

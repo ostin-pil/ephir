@@ -13,14 +13,17 @@
 //
 // It holds the owner's own data, one record a line, in files sorted so they
 // diff cleanly: so far placement.jsonl, where frames and cards were put by
-// hand (src/placement.ts). Notes and hand links will sit beside it. It also
-// holds a cache: thumbnails of the project's media, made once and kept by key
+// hand (src/placement.ts). Notes and hand links will sit beside it. Next to
+// that is layout.jsonl, where the automatic layout put everything the last
+// time, so it stays put as the project grows (src/layout.ts). It also holds a
+// cache: thumbnails of the project's media, made once and kept by key
 // (cache/thumbs/), which can be deleted at any time and is made again on demand.
 
 import { createHash, randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { basename, join, resolve } from "node:path";
+import { type LaidRecord, parseLaid } from "../layout.ts";
 import { type HandRecord, parseRecord, sortRecords } from "../placement.ts";
 
 /** The folder that holds every project's store. */
@@ -88,15 +91,34 @@ export class Store {
 
   /** Where frames and cards were put by hand, and how many lines could not be read. */
   readPlacement(): { records: HandRecord[]; unreadable: number } {
-    const file = join(this.dir, "placement.jsonl");
+    return this.readRecords("placement.jsonl", parseRecord);
+  }
+
+  /** Replaces the placement file whole, sorted, one record a line. */
+  writePlacement(records: HandRecord[]) {
+    this.writeRecords("placement.jsonl", records);
+  }
+
+  /** Where the automatic layout put frames and cards the last time, and how many lines could not be read. */
+  readLayout(): { records: LaidRecord[]; unreadable: number } {
+    return this.readRecords("layout.jsonl", parseLaid);
+  }
+
+  /** Replaces the layout file whole, sorted, one record a line. */
+  writeLayout(records: LaidRecord[]) {
+    this.writeRecords("layout.jsonl", records);
+  }
+
+  private readRecords<T extends { kind: "frame" | "card"; id: string }>(name: string, parse: (value: unknown) => T | null): { records: T[]; unreadable: number } {
+    const file = join(this.dir, name);
     if (!existsSync(file)) return { records: [], unreadable: 0 };
-    const records: HandRecord[] = [];
+    const records: T[] = [];
     let unreadable = 0;
     for (const line of readFileSync(file, "utf8").split(/\r?\n/)) {
       if (!line.trim()) continue;
-      let record: HandRecord | null = null;
+      let record: T | null = null;
       try {
-        record = parseRecord(JSON.parse(line));
+        record = parse(JSON.parse(line));
       } catch {
         // counted below
       }
@@ -106,11 +128,10 @@ export class Store {
     return { records: sortRecords(records), unreadable };
   }
 
-  /** Replaces the placement file whole, sorted, one record a line. */
-  writePlacement(records: HandRecord[]) {
+  private writeRecords(name: string, records: { kind: "frame" | "card"; id: string }[]) {
     this.ensure(this.dir);
     const text = sortRecords([...records]).map((r) => JSON.stringify(r)).join("\n");
-    this.writeWhole(join(this.dir, "placement.jsonl"), text ? `${text}\n` : "");
+    this.writeWhole(join(this.dir, name), text ? `${text}\n` : "");
   }
 
   /** Deletes the cache; it is made again on demand. */

@@ -1,14 +1,20 @@
 // Where every entry sits on the canvas. The layout is grouped: each file is a
 // frame, the entries read from it are cards packed inside in source order, and
 // the frames are arranged on the board. It is deterministic, so the same
-// project always lays out the same way and nothing moves between loads
-// (docs/research/canvas-first.md). Hand placement, kept in the store, comes on
-// top of this and always wins (src/placement.ts).
+// project always lays out the same way (docs/research/canvas-first.md).
+//
+// What it laid is kept in the store (layout.jsonl) and handed back next time,
+// so adding entries never moves what is already on the board: a frame keeps
+// its place, a card its column and its order in it. A new card goes to the
+// foot of its frame's shortest column, a new frame on a shelf below the rest.
+// A record whose frame or card has gone is kept, so it comes back to its old
+// place. Hand placement, also in the store, comes on top of this and always
+// wins (src/placement.ts).
 
 import { forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY } from "d3-force";
 import type { Graph } from "./graph.ts";
 import type { Entry } from "./model.ts";
-import { HEADER, type Hand, PAD, frameBox } from "./placement.ts";
+import { HEADER, type Hand, PAD, coordinate, frameBox, name, sortRecords } from "./placement.ts";
 
 export { HEADER, PAD };
 
@@ -52,6 +58,35 @@ export interface Layout {
   cards: Card[];
   frames: Frame[];
   bounds: Box;
+  /** What was laid, to keep for next time: every frame and card now, and the records of those gone. */
+  laid: LaidRecord[];
+}
+
+/**
+ * The automatic layout as it was last laid. A frame's record is where the
+ * layout put it, before any hand placement, and its size then; a card's is the
+ * column it sits in and its order there, so a card that grows pushes down only
+ * the cards below it.
+ */
+export type LaidRecord =
+  | { kind: "frame"; id: string; x: number; y: number; w: number; h: number }
+  | { kind: "card"; id: string; frame: string; col: number; seq: number };
+
+type LaidCard = Extract<LaidRecord, { kind: "card" }>;
+type LaidFrame = Extract<LaidRecord, { kind: "frame" }>;
+
+const count = (v: unknown, max: number): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= max;
+
+/** A laid record read from the store, or null when it is not one. */
+export function parseLaid(value: unknown): LaidRecord | null {
+  if (!value || typeof value !== "object") return null;
+  const v = value as Record<string, unknown>;
+  if (!name(v.id)) return null;
+  if (v.kind === "frame" && coordinate(v.x) && coordinate(v.y) && coordinate(v.w) && coordinate(v.h) && v.w >= 0 && v.h >= 0) {
+    return { kind: "frame", id: v.id, x: Math.round(v.x), y: Math.round(v.y), w: Math.round(v.w), h: Math.round(v.h) };
+  }
+  if (v.kind === "card" && name(v.frame) && count(v.col, 10_000) && count(v.seq, 1e7)) return { kind: "card", id: v.id, frame: v.frame, col: v.col, seq: v.seq };
+  return null;
 }
 
 export type Placement = "shelf" | "force";
@@ -82,21 +117,45 @@ function cardHeight(entry: Entry): number {
   return entry.media.some((m) => m.type === "image" || m.type === "model") ? MEDIA_H : CARD_H;
 }
 
-/** Packs a frame's cards into balanced columns, in source order. */
-function packFrame(entries: Entry[]): { cards: { id: string; x: number; y: number; h: number }[]; w: number; h: number } {
+interface Packed {
+  cards: { id: string; x: number; y: number; h: number; col: number; seq: number }[];
+  w: number;
+  h: number;
+}
+
+/**
+ * Packs a frame's cards into columns. A card laid before keeps its column and
+ * its order in it; the rest go, in source order, to the foot of the shortest
+ * column. With nothing laid before, that is a balanced pack in source order.
+ * A frame that has grown enough gains a column, on its right.
+ */
+function packFrame(entries: Entry[], before: LaidCard[] = []): Packed {
   const total = entries.reduce((sum, e) => sum + cardHeight(e) + GAP, 0);
   // Aim for a frame a little wider than tall.
-  const cols = Math.max(1, Math.round(Math.sqrt((total * 1.4) / (CARD_W + GAP))));
+  let cols = Math.max(1, Math.round(Math.sqrt((total * 1.4) / (CARD_W + GAP))));
+  let seq = 0;
+  for (const r of before) {
+    cols = Math.max(cols, r.col + 1);
+    seq = Math.max(seq, r.seq + 1);
+  }
+  const slots = new Map(before.map((r) => [r.id, r]));
+  const kept = entries.filter((e) => slots.has(e.id)).sort((a, b) => slots.get(a.id)!.seq - slots.get(b.id)!.seq || a.id.localeCompare(b.id));
   const heights = new Array<number>(cols).fill(0);
-  const cards = entries.map((e) => {
+  const placed = new Map<string, Packed["cards"][number]>();
+  const put = (e: Entry, col: number, s: number) => {
+    const h = cardHeight(e);
+    placed.set(e.id, { id: e.id, x: col * (CARD_W + GAP), y: heights[col]!, h, col, seq: s });
+    heights[col]! += h + GAP;
+  };
+  for (const e of kept) put(e, slots.get(e.id)!.col, slots.get(e.id)!.seq);
+  for (const e of entries) {
+    if (slots.has(e.id)) continue;
     let col = 0;
     for (let c = 1; c < cols; c++) if (heights[c]! < heights[col]! - 1) col = c;
-    const h = cardHeight(e);
-    const card = { id: e.id, x: col * (CARD_W + GAP), y: heights[col]!, h };
-    heights[col]! += h + GAP;
-    return card;
-  });
-  const usedCols = Math.min(cols, entries.length);
+    put(e, col, seq++);
+  }
+  const cards = entries.map((e) => placed.get(e.id)!);
+  const usedCols = Math.max(...cards.map((c) => c.col)) + 1;
   return { cards, w: usedCols * (CARD_W + GAP) - GAP, h: Math.max(...heights) - GAP };
 }
 
@@ -106,7 +165,7 @@ function line(e: Entry): number {
 
 const NO_HAND: Hand = { frames: new Map(), cards: new Map() };
 
-export function layoutGraph(graph: Graph, placement: Placement = "shelf", hand: Hand = NO_HAND): Layout {
+export function layoutGraph(graph: Graph, placement: Placement = "shelf", hand: Hand = NO_HAND, before: LaidRecord[] = []): Layout {
   const groups = new Map<string, Entry[]>();
   for (const entry of graph.entries.values()) {
     const g = groupOf(entry, graph);
@@ -116,11 +175,22 @@ export function layoutGraph(graph: Graph, placement: Placement = "shelf", hand: 
     else groups.set(g, [entry]);
   }
 
+  const laidFrames = new Map<string, LaidFrame>();
+  const laidCards = new Map<string, LaidCard[]>();
+  for (const r of before) {
+    if (r.kind === "frame") laidFrames.set(r.id, r);
+    else {
+      const list = laidCards.get(r.frame);
+      if (list) list.push(r);
+      else laidCards.set(r.frame, [r]);
+    }
+  }
+
   const frames: Frame[] = [];
-  const packed = new Map<string, ReturnType<typeof packFrame>>();
+  const packed = new Map<string, Packed>();
   for (const [id, list] of groups) {
     list.sort((a, b) => line(a) - line(b) || a.id.localeCompare(b.id));
-    const pack = packFrame(list);
+    const pack = packFrame(list, laidCards.get(id));
     packed.set(id, pack);
     const fileEntry = graph.entries.get(id);
     frames.push({
@@ -142,8 +212,38 @@ export function layoutGraph(graph: Graph, placement: Placement = "shelf", hand: 
   // Folders together, then by name, so neighbours on disk are neighbours here.
   frames.sort((a, b) => a.id.localeCompare(b.id));
 
-  if (placement === "force") placeByForce(frames, graph);
-  else placeOnShelves(frames);
+  if (laidFrames.size === 0) {
+    if (placement === "force") placeByForce(frames, graph);
+    else placeOnShelves(frames);
+  } else {
+    // Frames laid before stay where they were; new ones go on shelves below
+    // everything on the board, including the places of frames that have gone
+    // and frames the owner moved, so nothing new lands on any of them.
+    const fresh: Frame[] = [];
+    const taken: Box[] = [...laidFrames.values()];
+    for (const f of frames) {
+      const was = laidFrames.get(f.id);
+      if (was) {
+        f.x = was.x;
+        f.y = was.y;
+        taken.push(f);
+      } else fresh.push(f);
+      const put = hand.frames.get(f.id);
+      if (put) taken.push({ x: put.x, y: put.y, w: f.w, h: f.h });
+    }
+    if (fresh.length) {
+      const below = boundsOf(taken);
+      placeOnShelves(fresh, below.x, below.y + below.h + GROUP_GAP, below.w);
+    }
+  }
+
+  // What was laid, kept for next time: the records of what has gone, then
+  // every frame and card on the board now, before any hand placement.
+  const laid = new Map<string, LaidRecord>(before.map((r) => [`${r.kind}\0${r.id}`, r]));
+  for (const f of frames) {
+    laid.set(`frame\0${f.id}`, { kind: "frame", id: f.id, x: f.x, y: f.y, w: f.w, h: f.h });
+    for (const c of packed.get(f.id)!.cards) laid.set(`card\0${c.id}`, { kind: "card", id: c.id, frame: f.id, col: c.col, seq: c.seq });
+  }
 
   // The owner's word beats the layout's: a frame where it was put, then each
   // card at its offset in it, then the frame grown to hold its cards.
@@ -173,13 +273,16 @@ export function layoutGraph(graph: Graph, placement: Placement = "shelf", hand: 
     Object.assign(frame, frameBox(frame, members));
     cards.push(...members);
   }
-  return { cards, frames, bounds: boundsOf(frames) };
+  return { cards, frames, bounds: boundsOf(frames), laid: sortRecords([...laid.values()]) };
 }
 
-/** Rows of frames, wrapped at a width that keeps the board roughly square. */
-function placeOnShelves(frames: Frame[]) {
+/**
+ * Rows of frames from (left, top), wrapped at a width that keeps the board
+ * roughly square, or at least `width` wide.
+ */
+function placeOnShelves(frames: Frame[], left = 0, top = 0, width = 0) {
   const area = frames.reduce((s, f) => s + (f.w + GROUP_GAP) * (f.h + GROUP_GAP), 0);
-  const rowWidth = Math.max(Math.sqrt(area) * 1.5, ...frames.map((f) => f.w));
+  const rowWidth = Math.max(Math.sqrt(area) * 1.5, width, ...frames.map((f) => f.w));
   let x = 0;
   let y = 0;
   let rowH = 0;
@@ -189,8 +292,8 @@ function placeOnShelves(frames: Frame[]) {
       y += rowH + GROUP_GAP;
       rowH = 0;
     }
-    f.x = x;
-    f.y = y;
+    f.x = left + x;
+    f.y = top + y;
     x += f.w + GROUP_GAP;
     rowH = Math.max(rowH, f.h);
   }

@@ -17,7 +17,7 @@ const USAGE = `usage: npm start -- <project> [--port ${DEFAULT_PORT}] [--manifes
 
 Reads <project> (default: the demo project in demo/) and serves its graph at
 http://127.0.0.1:<port>/. The project is read, never written: what ephir keeps
-(placement and thumbnails) goes in its store, outside the project. --store, or the
+(placement, the layout and thumbnails) goes in its store, outside the project. --store, or the
 EPHIR_STORE variable, says where; the default is in the user's local app data.`;
 
 async function main() {

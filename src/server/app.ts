@@ -6,13 +6,15 @@
 // ephir's own store, and each must carry the token /api/project hands the
 // page: a page on another origin cannot read that answer, and a custom header
 // cannot be sent across origins without a preflight this server never grants.
+// Laying out the board also writes to the store: where the layout put things,
+// so they stay there as the project grows.
 
 import { randomBytes } from "node:crypto";
 import { type FSWatcher, existsSync, readFileSync, statSync, watch } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { extname, join, relative, isAbsolute } from "node:path";
 import { type CanvasData, canvasData } from "../canvas.ts";
-import { layoutGraph } from "../layout.ts";
+import { type LaidRecord, layoutGraph } from "../layout.ts";
 import { type HandChange, type HandRecord, applyChanges, handOf, parseChange } from "../placement.ts";
 import { type Graph, buildGraph, citations, entryPage, mediaPaths, summary } from "../graph.ts";
 import { type Manifest, loadManifest } from "../manifest.ts";
@@ -76,6 +78,12 @@ export class Index {
   /** Where frames and cards were put by hand, as the store holds it. */
   private hand: HandRecord[];
   private handUnreadable: number;
+  /** Where the automatic layout put them the last time, as the store holds it. */
+  private laid: LaidRecord[];
+  private laidText: string;
+  private laidUnreadable: number;
+  /** Why the layout could not be kept, when it could not. */
+  private laidError: string | null = null;
 
   constructor(root: string, manifestFile?: string, store = new Store(root)) {
     this.project = new Project(root);
@@ -83,6 +91,8 @@ export class Index {
     this.store = store;
     this.thumbs = new Thumbnails(this.project, store);
     ({ records: this.hand, unreadable: this.handUnreadable } = store.readPlacement());
+    ({ records: this.laid, unreadable: this.laidUnreadable } = store.readLayout());
+    this.laidText = JSON.stringify(this.laid);
     this.graph = buildGraph(this.project, this.manifest());
     this.media = mediaPaths(this.graph);
   }
@@ -91,16 +101,41 @@ export class Index {
     return loadManifest(this.project.root, this.manifestFile);
   }
 
-  private canvasCache: { graph: Graph; hand: HandRecord[]; data: CanvasData; json: string } | null = null;
+  private canvasCache: { graph: Graph; hand: HandRecord[]; laid: LaidRecord[]; data: CanvasData; json: string } | null = null;
 
-  /** The canvas payload, laid out once per build of the graph and per change of placement. */
+  /**
+   * The canvas payload, laid out once per build of the graph and per change of
+   * placement. The layout starts from what it laid the last time, and what it
+   * lays now is kept in the store whenever that changes, so a new entry never
+   * moves the ones already on the board.
+   */
   canvas(): CanvasData {
-    if (this.canvasCache?.graph !== this.graph || this.canvasCache.hand !== this.hand) {
-      const layout = layoutGraph(this.graph, "shelf", handOf(this.hand));
+    const cache = this.canvasCache;
+    if (cache?.graph !== this.graph || cache.hand !== this.hand || cache.laid !== this.laid) {
+      const layout = layoutGraph(this.graph, "shelf", handOf(this.hand), this.laid);
+      const text = JSON.stringify(layout.laid);
+      if (text !== this.laidText) {
+        try {
+          this.store.writeLayout(layout.laid);
+          this.laidError = null;
+        } catch (err) {
+          // Lay out as if it were kept; the board holds still until the server stops.
+          this.laidError = (err as Error).message;
+        }
+        this.laid = layout.laid;
+        this.laidText = text;
+      }
       const data = canvasData(this.graph, layout, (path) => this.thumbs.key(path));
-      this.canvasCache = { graph: this.graph, hand: this.hand, data, json: JSON.stringify(data) };
+      this.canvasCache = { graph: this.graph, hand: this.hand, laid: this.laid, data, json: JSON.stringify(data) };
     }
-    return this.canvasCache.data;
+    return this.canvasCache!.data;
+  }
+
+  /** Forgets where the layout put things and lays the board out fresh. Hand placement stays. */
+  relayout(): CanvasData {
+    this.laid = [];
+    this.laidText = "";
+    return this.canvas();
   }
 
   canvasJson(): string {
@@ -147,6 +182,8 @@ export class Index {
     const problems: string[] = [];
     if (lost) problems.push(`${lost} hand placement${lost === 1 ? "" : "s"} name a frame or card no longer where it was placed; kept in case it returns`);
     if (this.handUnreadable) problems.push(`${this.handUnreadable} line${this.handUnreadable === 1 ? "" : "s"} of the store's placement.jsonl could not be read and ${this.handUnreadable === 1 ? "was" : "were"} left out`);
+    if (this.laidUnreadable) problems.push(`${this.laidUnreadable} line${this.laidUnreadable === 1 ? "" : "s"} of the store's layout.jsonl could not be read; what ${this.laidUnreadable === 1 ? "it" : "they"} placed was laid out again`);
+    if (this.laidError) problems.push(`the layout could not be kept in the store, so the board may shift on the next start: ${this.laidError}`);
     return problems;
   }
 
@@ -191,6 +228,7 @@ export function makeHandler(index: Index, options: AppOptions, port: () => numbe
     const path = decodeURIComponent(url.pathname);
     if (req.method === "POST" && path === "/api/thumb") return void keepStill(index, url, req, res);
     if (req.method === "POST" && path === "/api/place") return void place(index, req, res);
+    if (req.method === "POST" && path === "/api/relayout") return relayout(index, req, res);
     if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, "text/plain", "read-only\n");
 
     if (path === "/api/project") return json(res, projectInfo(index));
@@ -273,6 +311,15 @@ async function place(index: Index, req: IncomingMessage, res: ServerResponse) {
   } catch (err) {
     json(res, { error: (err as Error).message }, 409);
   }
+}
+
+/** `POST /api/relayout`: lays the board out fresh, keeping hand placement, and answers the whole canvas. */
+function relayout(index: Index, req: IncomingMessage, res: ServerResponse) {
+  if (req.headers["x-ephir-token"] !== index.token) return json(res, { error: "no token" }, 403);
+  // The request has no body; drain anything sent so the socket is freed.
+  req.resume();
+  index.relayout();
+  send(res, 200, "application/json; charset=utf-8", index.canvasJson());
 }
 
 /** `POST /api/thumb?path=<path>&v=<key>`: keeps a still the page drew of a model. */

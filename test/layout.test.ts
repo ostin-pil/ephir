@@ -1,9 +1,10 @@
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { canvasData } from "../src/canvas.ts";
-import { buildGraph } from "../src/graph.ts";
-import { type Box, layoutGraph } from "../src/layout.ts";
+import { type Graph, buildGraph } from "../src/graph.ts";
+import { type Box, GROUP_GAP, type Layout, layoutGraph, parseLaid } from "../src/layout.ts";
 import { loadManifest } from "../src/manifest.ts";
+import { handOf } from "../src/placement.ts";
 import { Project } from "../src/project.ts";
 
 const DEMO = join(import.meta.dirname, "..", "demo");
@@ -92,5 +93,62 @@ describe("the canvas payload", () => {
     let found = false;
     for (let k = 0; k < data.links.length; k += 3) if (data.links[k + 1] === -(frame + 1)) found = true;
     expect(found).toBe(true);
+  });
+});
+
+describe("the layout kept from last time", () => {
+  /** The graph as it was before some entries were written. */
+  const without = (g: Graph, gone: (id: string) => boolean): Graph => ({ ...g, entries: new Map([...g.entries].filter(([id]) => !gone(id))) });
+  const at = (l: Layout) => new Map([...l.cards, ...l.frames].map((b) => [b.id, [b.x, b.y]]));
+
+  it("lays the same board from what it kept", () => {
+    expect(layout.laid.length).toBe(layout.cards.length + layout.frames.length);
+    expect(layoutGraph(graph, "shelf", undefined, layout.laid)).toEqual(layout);
+  });
+
+  it("puts a new card at the foot of a column and moves nothing else", () => {
+    const before = layoutGraph(without(graph, (id) => id === "D-003"));
+    const after = layoutGraph(graph, "shelf", undefined, before.laid);
+    const now = at(after);
+    for (const [id, xy] of at(before)) if (id !== "docs/decisions.md") expect(now.get(id), id).toEqual(xy);
+    expect(now.get("docs/decisions.md")).toEqual(at(before).get("docs/decisions.md"));
+    const added = after.cards.find((c) => c.id === "D-003")!;
+    const column = after.cards.filter((c) => c.group === added.group && c.x === added.x && c.id !== added.id);
+    for (const c of column) expect(added.y).toBeGreaterThan(c.y);
+    for (const c of after.cards) if (c.id !== added.id) expect(overlap(c, added), c.id).toBe(false);
+  });
+
+  it("puts a new frame on a shelf below the board, clear of every other", () => {
+    const style = (id: string) => id === "docs/style.md" || graph.entries.get(id)?.origin.file === "docs/style.md";
+    const before = layoutGraph(without(graph, style));
+    const after = layoutGraph(graph, "shelf", undefined, before.laid);
+    const now = at(after);
+    for (const [id, xy] of at(before)) expect(now.get(id), id).toEqual(xy);
+    const added = after.frames.find((f) => f.id === "docs/style.md")!;
+    for (const f of before.frames) expect(added.y).toBeGreaterThanOrEqual(f.y + f.h + GROUP_GAP);
+    for (const [i, a] of after.frames.entries()) for (const b of after.frames.slice(i + 1)) expect(overlap(a, b)).toBe(false);
+  });
+
+  it("keeps the place of a frame that has gone, and gives it back when it returns", () => {
+    const gone = layoutGraph(without(graph, (id) => graph.entries.get(id)?.origin.file === "docs/briefs.md"), "shelf", undefined, layout.laid);
+    expect(gone.frames.some((f) => f.id === "docs/briefs.md")).toBe(false);
+    expect(gone.laid).toEqual(layout.laid);
+    expect(layoutGraph(graph, "shelf", undefined, gone.laid)).toEqual(layout);
+  });
+
+  it("keeps where the layout put a frame, not where the owner moved it", () => {
+    const f = layout.frames.find((x) => x.id === "docs/decisions.md")!;
+    const moved = layoutGraph(graph, "shelf", handOf([{ kind: "frame", id: f.id, x: f.x + 900, y: f.y }]), layout.laid);
+    expect(moved.frames.find((x) => x.id === f.id)!.x).toBe(f.x + 900);
+    expect(moved.laid).toEqual(layout.laid);
+  });
+
+  it("reads only records it understands", () => {
+    expect(parseLaid({ kind: "frame", id: "a.md", x: 1.4, y: -2, w: 300, h: 200 })).toEqual({ kind: "frame", id: "a.md", x: 1, y: -2, w: 300, h: 200 });
+    expect(parseLaid({ kind: "card", id: "A-1", frame: "a.md", col: 1, seq: 4 })).toEqual({ kind: "card", id: "A-1", frame: "a.md", col: 1, seq: 4 });
+    expect(parseLaid({ kind: "card", id: "A-1", frame: "a.md", col: -1, seq: 4 })).toBeNull();
+    expect(parseLaid({ kind: "card", id: "A-1", frame: "a.md", col: 0.5, seq: 4 })).toBeNull();
+    expect(parseLaid({ kind: "frame", id: "a.md", x: 0, y: 0 })).toBeNull();
+    expect(parseLaid({ kind: "note", id: "a.md" })).toBeNull();
   });
 });

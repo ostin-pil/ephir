@@ -59,9 +59,12 @@ export interface Link {
   to: string;
   relation: string;
   evidence: Evidence[];
-  /** Read from a source, or stored by the app (from step 4 of the plan). */
+  /** Read from a source, or added by the owner and kept in the app's store. */
   origin: "source" | "store";
   resolved: boolean;
+  /** For a link added by hand: why, and when. Its evidence is empty. */
+  reason?: string;
+  at?: string;
 }
 
 /**

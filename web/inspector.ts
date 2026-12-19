@@ -4,6 +4,7 @@
 
 import type { EntryPage, LinkView } from "../src/graph.ts";
 import type { TraceNode } from "../src/trace.ts";
+import { handLinksBlock, noteBlock } from "./annotate.ts";
 import { textBlock } from "./entry-page.ts";
 import { RELATIONS, RELATION_ORDER, entryHref, getJson, h, kindIcon, mediaUrl, rank, statusPill, subtitle } from "./site.ts";
 import { store } from "./state.ts";
@@ -52,6 +53,7 @@ export function createInspector(opts: { onGo: (id: string) => boolean; onOpen: (
     for (const l of links) {
       // A frame's contents are on the board; a session's commits are not, so they are listed.
       if (l.relation === "in" && l.direction === "in" && store.index(l.other.id) !== null) continue;
+      if (l.origin === "store") continue; // shown apart, below the note
       const key = `${l.direction}:${l.relation}`;
       groups.set(key, [...(groups.get(key) ?? []), l]);
     }
@@ -68,6 +70,7 @@ export function createInspector(opts: { onGo: (id: string) => boolean; onOpen: (
       model ? h("p", { class: "insp-note" }, "Has a 3D model: open the page to turn it.") : null,
       entry.text ? h("div", { class: "insp-text" }, textBlock(entry)) : null,
       h("div", { class: "insp-actions" }, open, traceButton),
+      noteBlock(entry.id, page.note, { compact: true }),
       ...traceParts(entry.id),
       ...[...groups.keys()]
         .sort((a, b) => order(a) - order(b))
@@ -89,8 +92,11 @@ export function createInspector(opts: { onGo: (id: string) => boolean; onOpen: (
           );
         }),
     ];
+    parts.push(handLinksBlock(entry.id, links.filter((l) => l.origin === "store"), { compact: true }));
+    const keep = id === shown && body.dataset.entry === id ? body.scrollTop : 0;
     body.replaceChildren(...parts.filter((p): p is Node | string => p !== null));
-    body.scrollTop = 0;
+    body.dataset.entry = id;
+    body.scrollTop = keep;
   }
 
   /** The chain, when this is the trace's root; where it sits on the trace, when it is on one. */

@@ -362,3 +362,32 @@ kbd { padding: 0 5px; border: 1px solid var(--line); border-bottom-width: 2px; b
 .trace-chip .trace-name strong { font-weight: 600; }
 .trace-chip .trace-clear { padding: 0 8px; height: 26px; border-color: transparent; background: transparent; }
 .insp-trace .step { flex: none; display: inline-block; min-width: 1.6em; margin-right: 2px; text-align: center; font-size: 11px; font-variant-numeric: tabular-nums; color: var(--muted); border: 1px solid var(--line); border-radius: 999px; }
+
+/* The owner's own words: a note, and links added by hand (web/annotate.ts). */
+.own { margin-top: 28px; max-width: 72ch; display: grid; gap: 18px; }
+.note-block h3, .hand-links h3 { margin: 0; font-size: 12px; text-transform: uppercase; letter-spacing: 0.06em; color: var(--muted); font-weight: 600; }
+.note-block.compact, .hand-links.compact { margin-top: 14px; }
+.note-head { display: flex; align-items: center; gap: 8px; margin-bottom: 6px; }
+.note-head .tool { margin-left: auto; }
+.note-at, .hand-at { color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums; }
+.note-text { border-left: 3px solid var(--accent); padding: 2px 0 2px 12px; }
+.note-text .prose { margin: 0; font-size: 15px; }
+.compact .note-text { max-height: 240px; overflow: auto; }
+.compact .note-text .prose { font-size: 14px; line-height: 1.55; }
+.note-input, .hand-reason-input { display: block; width: 100%; box-sizing: border-box; font: inherit; font-size: 14px; color: var(--ink); background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 8px 10px; }
+.note-input { resize: vertical; min-height: 6em; font-family: ui-monospace, Consolas, monospace; font-size: 13px; line-height: 1.5; }
+.note-input:focus, .hand-reason-input:focus, .hand-relation:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+.note-actions { display: flex; align-items: center; gap: 8px; margin-top: 8px; flex-wrap: wrap; }
+.note-status { color: var(--muted); font-size: 12.5px; }
+.hand-links h3 { display: flex; align-items: center; gap: 6px; margin-bottom: 6px; }
+.hand-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.hand-list li { border: 1px dashed var(--line); border-radius: 8px; padding: 6px 8px; }
+.hand-line { display: flex; align-items: center; gap: 7px; min-width: 0; }
+.hand-line a { display: flex; align-items: center; gap: 6px; min-width: 0; text-decoration: none; }
+.hand-line a span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hand-rel { color: var(--muted); font-size: 12.5px; white-space: nowrap; }
+.hand-remove { margin-left: auto; min-width: 26px; padding: 2px 6px; }
+.hand-reason { margin: 4px 0 0; font-size: 13.5px; }
+.hand-form { display: grid; gap: 8px; margin-top: 8px; padding: 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.hand-form .hand-line code { color: var(--muted); font-size: 11.5px; }
+.hand-relation { font: inherit; font-size: 13px; color: var(--ink); background: var(--panel-2); border: 1px solid var(--line); border-radius: 6px; padding: 4px 6px; }

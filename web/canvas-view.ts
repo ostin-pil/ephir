@@ -72,6 +72,8 @@ export interface CanvasView {
   unplaceFrame(card: number): void;
   /** Lays the board out fresh, forgetting where the layout put things; hand placement stays. */
   relayout(): Promise<void>;
+  /** Draws the links again after the store's were changed (store.setLinks). */
+  linksChanged(): void;
   /** Whether a card, or its frame, was placed by hand. */
   placed(card: number): { card: boolean; frame: boolean };
 }
@@ -839,6 +841,10 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
       if (!res.ok) return console.warn(`ephir: the board was not laid out again: status ${res.status}`);
       applyAll((await res.json()) as CanvasData);
       view.fit();
+    },
+    linksChanged() {
+      if (showAll) buildAllLinks();
+      updateFocus();
     },
     placed: (i) => ({ card: c.hand[i] === 1, frame: data.frames[c.frame[i]!]!.hand }),
     resized() {

@@ -236,4 +236,62 @@ describe("the layout kept in the store", () => {
     expect(res.status).toBe(200);
     expect((await res.json()).cards.id.length).toBe(index.canvas().cards.id.length);
   });
+  it("keeps a note on an entry, with the token, and hands it back with the entry", async () => {
+    const { token } = await (await get("/api/project")).json();
+    const post = (body: unknown, headers: Record<string, string> = { "x-ephir-token": token }) =>
+      get("/api/note", { method: "POST", headers, body: JSON.stringify(body) });
+    expect((await post({ id: "D-001", text: "x" }, {})).status).toBe(403);
+    expect((await post({ id: "D-001" })).status).toBe(400);
+    expect((await post({ id: "D-009", text: "x" })).status).toBe(409);
+    const res = await post({ id: "D-001", text: "Ask about the **fog**." });
+    expect(res.status).toBe(200);
+    expect((await res.json()).note.text).toBe("Ask about the **fog**.");
+    expect((await (await get("/api/entry?id=D-001")).json()).note.text).toBe("Ask about the **fog**.");
+    expect((await (await get("/api/entry?id=D-002")).json()).note).toBeUndefined();
+    expect(new Index(DEMO, undefined, new Store(DEMO, STORE)).note("D-001")?.text).toBe("Ask about the **fog**.");
+    expect((await (await post({ id: "D-001", text: "" })).json()).note).toBeNull();
+    expect((await (await get("/api/entry?id=D-001")).json()).note).toBeUndefined();
+  });
+
+  it("keeps a hand link, lays it over the graph and the board, and removes it", async () => {
+    const { token } = await (await get("/api/project")).json();
+    const post = (body: unknown, headers: Record<string, string> = { "x-ephir-token": token }) =>
+      get("/api/link", { method: "POST", headers, body: JSON.stringify(body) });
+    const link = { from: "B2", to: "I-04", relation: "take", reason: "The wing shape came from here." };
+    const before = index.canvas().links.length;
+    expect((await post(link, {})).status).toBe(403);
+    expect((await post({ ...link, relation: "in" })).status).toBe(400);
+    expect((await post({ ...link, to: "I-99" })).status).toBe(409);
+
+    const res = await post(link);
+    expect(res.status).toBe(200);
+    expect((await res.json()).links.length).toBe(before + 3);
+    const page = await (await get("/api/entry?id=B2")).json();
+    expect(page.links.find((l: { origin: string }) => l.origin === "store")).toMatchObject({ relation: "take", direction: "out", reason: link.reason });
+    const t = await (await get("/api/trace?id=B2")).json();
+    expect(t.back.some((n: { id: string }) => n.id === "I-04")).toBe(true);
+
+    index.rebuild();
+    expect(index.graph.links.some((l) => l.origin === "store")).toBe(true);
+
+    const gone = await post({ ...link, remove: true });
+    expect((await gone.json()).links.length).toBe(before);
+    expect(index.graph.links.some((l) => l.origin === "store")).toBe(false);
+  });
+  it("counts notes and hand links whose entry has gone, and lines it cannot read", () => {
+    const store = new Store(DEMO, mkdtempSync(join(tmpdir(), "ephir-annotated-")));
+    const at = "2026-12-19T10:00:00.000Z";
+    store.writeNotes([{ kind: "note", id: "D-777", text: "Gone.", at }, { kind: "note", id: "D-001", text: "Here.", at }]);
+    store.writeHandLinks([{ kind: "link", from: "B2", to: "I-77", relation: "take", reason: "", at }]);
+    const kept = new Index(DEMO, undefined, store);
+    expect(kept.annotationProblems()).toEqual([
+      "1 note is on an entry no longer in the project; kept in case it returns",
+      "1 hand link names an entry no longer in the project; kept in case it returns",
+    ]);
+    expect(kept.graph.links.find((l) => l.origin === "store")).toMatchObject({ to: "I-77", resolved: false });
+    expect(() => kept.setNote("D-777", "x")).toThrow();
+    kept.changeHandLink({ from: "B2", to: "I-77", relation: "take", remove: true });
+    expect(kept.annotationProblems()).toHaveLength(1);
+    rmSync(join(store.dir, ".."), { recursive: true, force: true });
+  });
 });

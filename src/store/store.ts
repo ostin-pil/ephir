@@ -16,7 +16,9 @@
 // (src/placement.ts), and notes.jsonl and links.jsonl, the owner's notes on
 // entries and the links they added by hand (src/annotations.ts). Next to
 // those is layout.jsonl, where the automatic layout put everything the last
-// time, so it stays put as the project grows (src/layout.ts). It also holds a
+// time, so it stays put as the project grows (src/layout.ts), and seen.jsonl,
+// when ephir first saw each entry and each change of its status, which dates
+// what git cannot (src/seen.ts). It also holds a
 // cache: thumbnails of the project's media, made once and kept by key
 // (cache/thumbs/), which can be deleted at any time and is made again on demand.
 
@@ -27,6 +29,7 @@ import { basename, join, resolve } from "node:path";
 import { type HandLinkRecord, type NoteRecord, parseHandLink, parseNote, sortHandLinks, sortNotes } from "../annotations.ts";
 import { type LaidRecord, parseLaid } from "../layout.ts";
 import { type HandRecord, parseRecord, sortRecords } from "../placement.ts";
+import { type SeenRecord, parseSeen, sortSeen } from "../seen.ts";
 
 /** The folder that holds every project's store. */
 export function storeBase(env: NodeJS.ProcessEnv = process.env, platform: NodeJS.Platform = process.platform): string {
@@ -127,6 +130,15 @@ export class Store {
 
   writeHandLinks(records: HandLinkRecord[]) {
     this.writeRecords("links.jsonl", sortHandLinks([...records]));
+  }
+
+  /** What ephir has seen of the project's entries: when each came, and when its status changed. */
+  readSeen(): { records: SeenRecord[]; unreadable: number } {
+    return this.readRecords("seen.jsonl", parseSeen, sortSeen);
+  }
+
+  writeSeen(records: SeenRecord[]) {
+    this.writeRecords("seen.jsonl", sortSeen([...records]));
   }
 
   private readRecords<T>(name: string, parse: (value: unknown) => T | null, sort: (records: T[]) => T[]): { records: T[]; unreadable: number } {

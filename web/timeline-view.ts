@@ -87,6 +87,7 @@ export function createTimelineView(data: CanvasData, opts: { onSelect: (id: stri
   let related = new Set<string>();
   let hovered: Placed | null = null;
   let frame = 0;
+  let gitRead = false;
 
   void getJson<TimelineData>("/api/timeline").then(load, (err: Error) => (info.textContent = `The timeline could not be read: ${err.message}`));
 
@@ -116,6 +117,7 @@ export function createTimelineView(data: CanvasData, opts: { onSelect: (id: stri
       ? { t0: Math.min(...placed.map((p) => p.t0)), t1: Math.max(...placed.map((p) => p.t1)) }
       : { t0: Date.now() - 30 * DAY, t1: Date.now() };
     pack(t.lanes);
+    gitRead = t.git === "read";
     info.replaceChildren(summaryText(t));
     view.fitted = false;
     resized();
@@ -153,7 +155,9 @@ export function createTimelineView(data: CanvasData, opts: { onSelect: (id: stri
     const parts = [`${t.items.length.toLocaleString()} dated entries`];
     const undated = Object.entries(t.undated);
     if (undated.length) parts.push(`no date for ${undated.map(([k, n]) => `${n} ${n === 1 ? k : (KIND_LABEL[k] ?? k).toLowerCase()}`).join(", ")}`);
-    if (!t.git) parts.push("the manifest does not read git, so there are no commits and no status changes");
+    if (t.git === "off") parts.push("the manifest does not read git, so there are no commits");
+    if (t.git === "none") parts.push("the project has no git history, so dates come from its pages and from what ephir has seen");
+    if (t.seenSince && t.git !== "read") parts.push(`ephir has noted changes since ${fmt(t.seenSince)}`);
     for (const p of t.problems) parts.push(p);
     return parts.join(" · ");
   }
@@ -518,7 +522,7 @@ export function createTimelineView(data: CanvasData, opts: { onSelect: (id: stri
     const it = p.item;
     const when = it.end ? `${fmt(it.at)} to ${fmt(it.end)}` : it.dated === "seen" ? `first seen ${fmt(it.at)}` : fmt(it.at);
     const changes = p.changes.length
-      ? h("ol", { class: "tl-changes" }, ...p.changes.map((c) => h("li", {}, h("strong", {}, c.change === "added" ? (c.status ? `${c.status}` : "added") : c.status ?? "no status"), ` ${fmt(c.at)}`, c.commit ? h("code", {}, ` ${c.commit}`) : h("em", {}, " not committed yet"))))
+      ? h("ol", { class: "tl-changes" }, ...p.changes.map((c) => h("li", {}, h("strong", {}, c.change === "added" ? (c.status ? `${c.status}` : "added") : c.status ?? "no status"), ` ${fmt(c.at)}`, c.commit ? h("code", {}, ` ${c.commit}`) : h("em", {}, gitRead ? " not committed yet, seen by ephir" : " seen by ephir"))))
       : null;
     tip.replaceChildren(
       h("div", { class: "tl-tip-head" }, kindIcon(it.kind), h("code", {}, it.id), it.status ? h("span", { class: "muted" }, ` ${it.status}`) : null),

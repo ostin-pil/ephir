@@ -1,7 +1,7 @@
 // The timeline: every dated entry by date, in lanes by kind, with each
-// register and decision-log entry's status changes along it (docs/design.md,
-// "The core views"). An entry's date is the one the project writes, or else
-// the date git first saw it on its page. A session spans the commits it
+// entry's status changes along it (docs/design.md, "The core views"). An
+// entry's date is the one the project writes, or else when git, or failing
+// that ephir itself (src/seen.ts), first saw it. A session spans the commits it
 // lists, and a commit sits at its own time.
 
 import type { Graph } from "./graph.ts";
@@ -33,8 +33,10 @@ export interface TimelineData {
   changes: StatusChange[];
   /** Entries of a timed kind that have no date at all, by kind. */
   undated: Record<string, number>;
-  /** Whether the manifest reads git, so the page can say why rulings have no history. */
-  git: boolean;
+  /** `read` when git's history was read, `none` when the manifest reads git but no commit touches the project, `off` when it does not read git. */
+  git: "read" | "none" | "off";
+  /** When ephir first read the project, from which it has its own record of what changed; null if it keeps none. */
+  seenSince: string | null;
   /** Pages whose history could not be read. */
   problems: string[];
 }
@@ -44,9 +46,14 @@ export function instant(at: string): number {
   return Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(at) ? `${at}T12:00:00Z` : at);
 }
 
-export function timeline(graph: Graph, changes: StatusChange[], git: boolean, problems: string[] = []): TimelineData {
+export function timeline(graph: Graph, changes: StatusChange[], opts: { seenSince?: string | null; problems?: string[] } = {}): TimelineData {
   const firstSeen = new Map<string, string>();
-  for (const c of changes) if (c.change === "added" && !firstSeen.has(c.id)) firstSeen.set(c.id, c.at);
+  // The earliest change: when it was added, or for an entry that was there
+  // before ephir first looked, the first change of status ephir saw.
+  for (const c of changes) {
+    const prior = firstSeen.get(c.id);
+    if (!prior || instant(c.at) < instant(prior)) firstSeen.set(c.id, c.at);
+  }
   const commitTime = new Map(graph.commits.map((c) => [c.short, c.at]));
 
   const items: TimelineItem[] = [];
@@ -86,5 +93,11 @@ export function timeline(graph: Graph, changes: StatusChange[], git: boolean, pr
   const kinds = new Set(items.map((i) => i.kind));
   const lanes = [...LANE_ORDER.filter((k) => kinds.has(k)), ...[...kinds].filter((k) => !LANE_ORDER.includes(k)).sort()];
   const onTimeline = new Set(items.map((i) => i.id));
-  return { lanes, items, changes: changes.filter((c) => onTimeline.has(c.id)), undated, git, problems };
+  return { lanes, items, changes: changes.filter((c) => onTimeline.has(c.id)), undated, git: gitState(graph), seenSince: opts.seenSince ?? null, problems: opts.problems ?? [] };
+}
+
+function gitState(graph: Graph): TimelineData["git"] {
+  if (!graph.git.reads) return "off";
+  // A repository whose commits never touch the project's folder has no history for it either.
+  return graph.git.repository?.head && graph.commits.length > 0 ? "read" : "none";
 }

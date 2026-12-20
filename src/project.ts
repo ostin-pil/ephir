@@ -32,6 +32,15 @@ export class Project {
     return this.read(path).split(/\r?\n/);
   }
 
+  /** When a project file was last modified, as an ISO date-time, or null if it cannot be read. */
+  modified(path: string): string | null {
+    try {
+      return statSync(this.abs(path)).mtime.toISOString();
+    } catch {
+      return null;
+    }
+  }
+
   exists(path: string): boolean {
     return this.isFile(path);
   }

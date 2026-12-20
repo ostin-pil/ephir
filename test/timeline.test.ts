@@ -1,7 +1,7 @@
 // Session logs, git and the timeline, over the demo built into a repository
 // of its own with its made-up November (scripts/demo-history.ts).
 
-import { cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { type Server, createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -14,6 +14,7 @@ import { buildGraph } from "../src/graph.ts";
 import { History } from "../src/history.ts";
 import { ManifestError, loadManifest, parseManifest } from "../src/manifest.ts";
 import { Project } from "../src/project.ts";
+import { observe, parseSeen } from "../src/seen.ts";
 import { Index, makeHandler } from "../src/server/app.ts";
 import { Store } from "../src/store/store.ts";
 import { timeline } from "../src/timeline.ts";
@@ -24,8 +25,8 @@ const TMP = mkdtempSync(join(tmpdir(), "ephir-timeline-"));
 const REPO = join(TMP, "fernhollow");
 let commits: { hash: string; subject: string }[] = [];
 
-beforeAll(() => {
-  commits = buildDemoHistory(REPO);
+beforeAll(async () => {
+  commits = await buildDemoHistory(REPO);
 });
 afterAll(() => rmSync(TMP, { recursive: true, force: true }));
 
@@ -105,7 +106,7 @@ describe("the history of the pages", () => {
   it("finds when each ruling was first seen and every change of its status", () => {
     const project = new Project(REPO);
     const manifest = loadManifest(REPO);
-    const { changes, problems } = new History(project).changes(buildGraph(project, manifest), manifest);
+    const { changes, committed, problems } = new History(project).changes(buildGraph(project, manifest), manifest);
     expect(problems).toEqual([]);
     const of = (id: string) => changes.filter((c) => c.id === id).map((c) => [c.at.slice(0, 10), c.change, c.status, c.commit]);
     expect(of("D-002")).toEqual([
@@ -115,31 +116,99 @@ describe("the history of the pages", () => {
     ]);
     expect(of("D-006").map((c) => c[2])).toEqual(["proposed", "rejected"]);
     expect(of("I-04")).toEqual([["2026-11-20", "added", null, short("plate 2 and the fogwing model; two new works")]]);
+    expect(committed.get("docs/decisions.md")?.get("D-005")).toBe("proposed");
+  });
+});
+
+/** A server's index over a copy of a project, with a store of its own, as a fresh start of ephir would have. */
+function indexOver(source: string, name: string) {
+  const root = join(TMP, name);
+  cpSync(source, root, { recursive: true });
+  const index = new Index(root, undefined, new Store(root, join(TMP, `${name}-store`)));
+  return { root, index, store: join(TMP, `${name}-store`) };
+}
+
+/** Edits the decision log, as the owner would after ephir's first read, and answers when the page was saved. */
+const editPage = (root: string, find: string, replace: string): string => {
+  const file = join(root, "docs", "decisions.md");
+  const text = readFileSync(file, "utf8");
+  expect(text).toContain(find);
+  writeFileSync(file, text.replace(find, replace));
+  return statSync(file).mtime.toISOString();
+};
+
+describe("what ephir sees", () => {
+  it("notes every entry as present on its first read, and only what changed after that", () => {
+    const graph = buildGraph(new Project(DEMO), loadManifest(DEMO));
+    const first = observe([], graph, "2026-12-01T09:00:00.000Z", () => null)!;
+    expect(first.every((r) => r.change === "present" && r.at === "2026-12-01T09:00:00.000Z")).toBe(true);
+    expect(first.find((r) => r.id === "D-005")).toMatchObject({ status: "proposed" });
+    expect(first.some((r) => r.id.startsWith("docs/") || r.id.startsWith("maker:"))).toBe(false);
+    expect(observe(first, graph, "2026-12-02T09:00:00.000Z", () => null)).toBeNull();
+
+    const d005 = graph.entries.get("D-005")!;
+    d005.status = "accepted";
+    graph.entries.set("D-099", { ...d005, id: "D-099", status: "proposed" });
+    // The page was saved before the server started again: its time is when it changed.
+    const next = observe(first, graph, "2026-12-05T09:00:00.000Z", () => "2026-12-03T14:00:00.000Z")!;
+    expect(next.filter((r) => r.change !== "present").map((r) => [r.id, r.change, r.status, r.at])).toEqual([
+      ["D-005", "status", "accepted", "2026-12-03T14:00:00.000Z"],
+      ["D-099", "added", "proposed", "2026-12-03T14:00:00.000Z"],
+    ]);
+    // A page time before the entry's last record, or after now, is not believed.
+    d005.status = "rejected";
+    const later = observe(next, graph, "2026-12-06T09:00:00.000Z", () => "2030-01-01T00:00:00.000Z")!;
+    expect(later.filter((r) => r.id === "D-005").at(-1)).toMatchObject({ status: "rejected", at: "2026-12-06T09:00:00.000Z" });
   });
 
-  it("shows a change made since the last commit, with no commit", () => {
-    const copy = join(TMP, "uncommitted");
-    cpSync(REPO, copy, { recursive: true });
-    const file = join(copy, "docs", "decisions.md");
-    writeFileSync(file, readFileSync(file, "utf8").replace("**D-005.**", "**D-005 (accepted).**"));
-    const project = new Project(copy);
-    const manifest = loadManifest(copy);
-    const graph = buildGraph(project, manifest);
-    const { changes } = new History(project).changes(graph, manifest);
-    expect(changes.filter((c) => c.id === "D-005").at(-1)).toMatchObject({ change: "status", status: "accepted", commit: null, at: graph.builtAt });
+  it("reads back only well-formed records", () => {
+    expect(parseSeen({ id: "D-001", at: "2026-12-01T09:00:00.000Z", change: "status", status: "accepted" })).not.toBeNull();
+    expect(parseSeen({ id: "D-001", at: "yesterday", change: "status", status: "accepted" })).toBeNull();
+    expect(parseSeen({ id: "D-001", at: "2026-12-01T09:00:00.000Z", change: "moved", status: null })).toBeNull();
+    expect(parseSeen({ id: "", at: "2026-12-01T09:00:00.000Z", change: "added", status: null })).toBeNull();
   });
 
-  it("says when the project is not in git, and has no history then", () => {
-    const bare = join(TMP, "bare");
-    cpSync(DEMO, bare, { recursive: true });
+  it("dates a change made since the last commit by when it was made, and keeps that date", async () => {
+    const { root, index } = indexOver(REPO, "uncommitted");
+    const saved = editPage(root, "**D-005.**", "**D-005 (accepted).**");
+    index.rebuild();
+    const change = () => index.timeline().changes.filter((c) => c.id === "D-005").at(-1);
+    expect(change()).toMatchObject({ change: "status", status: "accepted", commit: null, at: saved });
+    // Another rebuild, later, leaves the date where it was.
+    await new Promise((done) => setTimeout(done, 20));
+    index.rebuild();
+    expect(change()!.at).toBe(saved);
+    // The committed history is still git's.
+    expect(index.timeline().changes.filter((c) => c.id === "D-005").map((c) => c.commit)).toEqual([short("plate 2 and the fogwing model; two new works"), null]);
+  });
+});
+
+describe("a project outside git", () => {
+  it("is no problem: the timeline goes by the pages' own dates and what ephir has seen", () => {
     const before = process.env.GIT_CEILING_DIRECTORIES;
     process.env.GIT_CEILING_DIRECTORIES = TMP;
     try {
-      const project = new Project(bare);
-      const manifest = loadManifest(bare);
-      const graph = buildGraph(project, manifest);
-      expect(graph.problems).toEqual(["the manifest reads git, but the project is not in a git repository"]);
-      expect(new History(project).changes(graph, manifest).changes).toEqual([]);
+      const { root, index } = indexOver(DEMO, "bare");
+      expect(index.graph.problems).toEqual([]);
+      expect(index.graph.git).toEqual({ reads: true, repository: null });
+      let t = index.timeline();
+      expect(t.git).toBe("none");
+      expect(t.seenSince).not.toBeNull();
+      // What was there on the first read has no date ephir can vouch for.
+      expect(t.undated).toMatchObject({ inspiration: 5, brief: 4 });
+      expect(t.changes).toEqual([]);
+
+      editPage(root, "**D-005.**", "**D-005 (accepted).**");
+      const saved = editPage(root, "## Rejected", "**D-007 (proposed).** Captions are set in small capitals.\n\n## Rejected");
+      index.rebuild();
+      t = index.timeline();
+      expect(t.changes.map((c) => [c.id, c.change, c.status, c.at, c.commit])).toEqual([
+        ["D-005", "status", "accepted", saved, null],
+        ["D-007", "added", "proposed", saved, null],
+      ]);
+      expect(t.items.find((i) => i.id === "D-007")).toMatchObject({ at: saved, dated: "seen" });
+      // D-005 was there before ephir looked; the change it saw dates it.
+      expect(t.items.find((i) => i.id === "D-005")).toMatchObject({ at: saved, dated: "seen" });
     } finally {
       if (before === undefined) delete process.env.GIT_CEILING_DIRECTORIES;
       else process.env.GIT_CEILING_DIRECTORIES = before;
@@ -153,7 +222,8 @@ describe("the timeline", () => {
     const manifest = loadManifest(REPO);
     const graph = buildGraph(project, manifest);
     const { changes } = new History(project).changes(graph, manifest);
-    const t = timeline(graph, changes, true);
+    const t = timeline(graph, changes);
+    expect(t.git).toBe("read");
     expect(t.lanes).toEqual(["inspiration", "ruling", "brief", "asset", "session", "commit"]);
     expect(t.undated).toEqual({});
     const item = (id: string) => t.items.find((i) => i.id === id)!;
@@ -168,11 +238,22 @@ describe("the timeline", () => {
 
   it("works without git, from the dates the project writes", () => {
     const graph = buildGraph(new Project(DEMO), parseManifest({ ...loadManifest(DEMO), sources: loadManifest(DEMO).sources.filter((s) => s.adapter !== "git") }));
-    const t = timeline(graph, [], false);
+    const t = timeline(graph, []);
+    expect(t.git).toBe("off");
     expect(t.lanes).toEqual(["ruling", "asset", "session"]);
     expect(t.undated).toMatchObject({ inspiration: 5, brief: 4 });
     expect(t.items.find((i) => i.id === "session 1")).toMatchObject({ at: "2026-11-02", dated: "own" });
     expect(t.items.find((i) => i.id === "session 1")!.end).toBeUndefined();
+  });
+});
+
+describe("the demo's history", () => {
+  it("is what the demo's session logs name, commit for commit", () => {
+    for (const log of ["2026-11-02_session_1.md", "2026-11-16_session_2.md", "2026-11-30_session_3.md"]) {
+      const built = readFileSync(join(REPO, "sessions", log), "utf8");
+      const kept = readFileSync(join(DEMO, "sessions", log), "utf8").replace(/\r\n/g, "\n");
+      expect(built).toBe(kept);
+    }
   });
 });
 
@@ -204,7 +285,7 @@ describe("GET /api/timeline", () => {
     const res = await fetch(`http://127.0.0.1:${port}/api/timeline`);
     expect(res.status).toBe(200);
     const t = await res.json();
-    expect(t.git).toBe(true);
+    expect(t.git).toBe("read");
     expect(t.items.filter((i: { kind: string }) => i.kind === "commit")).toHaveLength(commits.length);
     expect(t.changes.filter((c: { id: string }) => c.id === "D-004").map((c: { status: string }) => c.status)).toEqual(["proposed", "accepted"]);
   });

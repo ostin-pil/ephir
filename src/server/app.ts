@@ -21,6 +21,7 @@ import { type LaidRecord, layoutGraph } from "../layout.ts";
 import { type HandChange, type HandRecord, applyChanges, handOf, parseChange } from "../placement.ts";
 import { type Graph, buildGraph, citations, entryPage, mediaPaths, summary, withHandLinks } from "../graph.ts";
 import { History } from "../history.ts";
+import { type SeenRecord, combine, observe, seenSince } from "../seen.ts";
 import { type Manifest, loadManifest } from "../manifest.ts";
 import { Project } from "../project.ts";
 import { Store } from "../store/store.ts";
@@ -100,7 +101,11 @@ export class Index {
   private handLinksUnreadable: number;
   /** Each register and decision log's versions in git, parsed once. */
   private readonly history: History;
-  private timelineCache: { graph: Graph; json: string } | null = null;
+  /** What ephir has seen of the entries, as the store holds it. */
+  private seen: SeenRecord[];
+  private seenUnreadable: number;
+  private seenError: string | null = null;
+  private timelineCache: { graph: Graph; seen: SeenRecord[]; json: string } | null = null;
 
   constructor(root: string, manifestFile?: string, store = new Store(root)) {
     this.project = new Project(root);
@@ -113,9 +118,25 @@ export class Index {
     this.laidText = JSON.stringify(this.laid);
     ({ records: this.notes, unreadable: this.notesUnreadable } = store.readNotes());
     ({ records: this.handLinks, unreadable: this.handLinksUnreadable } = store.readHandLinks());
+    ({ records: this.seen, unreadable: this.seenUnreadable } = store.readSeen());
     this.read = buildGraph(this.project, this.manifest());
     this.graph = withHandLinks(this.read, this.handLinks);
     this.media = mediaPaths(this.graph);
+    this.witness();
+  }
+
+  /** Notes in the store what this read of the project shows that ephir had not seen: new entries, changed statuses. */
+  private witness() {
+    const next = observe(this.seen, this.read, new Date().toISOString(), (file) => this.project.modified(file));
+    if (!next) return;
+    this.seen = next;
+    try {
+      this.store.writeSeen(next);
+      this.seenError = null;
+    } catch (err) {
+      // Kept in memory until the server stops; the timeline still has it.
+      this.seenError = (err as Error).message;
+    }
   }
 
   private manifest(): Manifest {
@@ -159,11 +180,11 @@ export class Index {
 
   timelineJson(): string {
     // Built from the graph read from the project: a hand link changes nothing on the timeline.
-    if (this.timelineCache?.graph !== this.read) {
-      const manifest = this.manifest();
-      const { changes, problems } = this.history.changes(this.read, manifest);
-      const git = manifest.sources.some((s) => s.adapter === "git");
-      this.timelineCache = { graph: this.read, json: JSON.stringify(timeline(this.read, changes, git, problems)) };
+    if (this.timelineCache?.graph !== this.read || this.timelineCache.seen !== this.seen) {
+      const git = this.history.changes(this.read, this.manifest());
+      const changes = combine(this.read, git.changes, git.committed, this.seen);
+      const data = timeline(this.read, changes, { seenSince: seenSince(this.seen), problems: git.problems });
+      this.timelineCache = { graph: this.read, seen: this.seen, json: JSON.stringify(data) };
     }
     return this.timelineCache.json;
   }
@@ -266,6 +287,8 @@ export class Index {
     if (lostLinks) problems.push(`${lostLinks} hand link${lostLinks === 1 ? " names" : "s name"} an entry no longer in the project; kept in case it returns`);
     if (this.notesUnreadable) problems.push(`${lines(this.notesUnreadable)} of the store's notes.jsonl could not be read and ${this.notesUnreadable === 1 ? "was" : "were"} left out`);
     if (this.handLinksUnreadable) problems.push(`${lines(this.handLinksUnreadable)} of the store's links.jsonl could not be read and ${this.handLinksUnreadable === 1 ? "was" : "were"} left out`);
+    if (this.seenUnreadable) problems.push(`${lines(this.seenUnreadable)} of the store's seen.jsonl could not be read and ${this.seenUnreadable === 1 ? "was" : "were"} left out`);
+    if (this.seenError) problems.push(`what ephir has seen could not be kept in the store, so changes it noticed lose their dates when the server stops: ${this.seenError}`);
     return problems;
   }
 
@@ -275,6 +298,7 @@ export class Index {
       this.graph = withHandLinks(this.read, this.handLinks);
       this.media = mediaPaths(this.graph);
       this.lastError = null;
+      this.witness();
     } catch (err) {
       // Keep serving the last good graph, and say why it is stale.
       this.lastError = (err as Error).message;

@@ -4,7 +4,7 @@
 // or the asset whose file it is. It never makes an entry for a file nothing
 // else names, so a long history does not fill the board with loose files.
 
-import { type Commit, GitError, isRepository, log } from "../git.ts";
+import { type Commit, GitError, type Repository, log, repository } from "../git.ts";
 import type { GitSource } from "../manifest.ts";
 import type { Entry } from "../model.ts";
 import type { Project } from "../project.ts";
@@ -14,16 +14,16 @@ export const DEFAULT_COMMIT_LIMIT = 2000;
 export interface GitResult {
   entries: Entry[];
   commits: Commit[];
+  /** The repository the project is in, or null when it is in none. That is not a problem: the timeline then goes by the pages' own dates and what ephir has seen. */
+  repository: Repository | null;
   problems: string[];
 }
 
 export function readGit(project: Project, source: GitSource): GitResult {
-  const result: GitResult = { entries: [], commits: [], problems: [] };
-  if (!isRepository(project.root)) {
-    result.problems.push("the manifest reads git, but the project is not in a git repository");
-    return result;
-  }
+  const result: GitResult = { entries: [], commits: [], repository: null, problems: [] };
   try {
+    result.repository = repository(project.root);
+    if (!result.repository?.head) return result;
     result.commits = log(project.root, { limit: source.limit ?? DEFAULT_COMMIT_LIMIT, paths: source.paths });
   } catch (err) {
     if (!(err instanceof GitError)) throw err;

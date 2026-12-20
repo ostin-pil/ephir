@@ -9,9 +9,10 @@
 // The result is the demo as it is in demo/, plus its .git. Point ephir at it:
 // `npm start -- .cache/demo-history`.
 
-import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
-import { dirname, join, resolve } from "node:path";
+import { spawn, spawnSync } from "node:child_process";
+import { mkdirSync, readFileSync, readdirSync, rmSync } from "node:fs";
+import { join, resolve } from "node:path";
+import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 
@@ -146,69 +147,91 @@ function demoBytes(path: string): Buffer {
   return TEXT.test(path) ? Buffer.from(demo(path), "utf8") : readFileSync(join(DEMO, path));
 }
 
+const WHO = "Fernhollow studio <studio@fernhollow.invalid>";
+
 /**
- * Builds the history into `out`, which is emptied first. Answers each
- * commit's hash and subject, oldest first.
+ * Builds the history into `out`, which is emptied first, and answers each
+ * commit's hash and subject, oldest first. The whole history goes through one
+ * `git fast-import`, since on Windows each git call costs tens of
+ * milliseconds; the commits it makes are the ones `git commit` would, hash
+ * for hash.
  */
-export function buildDemoHistory(out: string): { hash: string; subject: string }[] {
+export async function buildDemoHistory(out: string): Promise<{ hash: string; subject: string }[]> {
   rmSync(out, { recursive: true, force: true });
   mkdirSync(out, { recursive: true });
-  const git = (args: string[], at?: string) => {
-    const env = { ...process.env, GIT_AUTHOR_NAME: "Fernhollow studio", GIT_AUTHOR_EMAIL: "studio@fernhollow.invalid", GIT_COMMITTER_NAME: "Fernhollow studio", GIT_COMMITTER_EMAIL: "studio@fernhollow.invalid" };
-    if (at) Object.assign(env, { GIT_AUTHOR_DATE: at, GIT_COMMITTER_DATE: at });
-    const run = spawnSync("git", ["-c", "core.autocrlf=false", "-c", "core.hooksPath=.no-hooks", "-c", "commit.gpgsign=false", "-c", "init.defaultBranch=main", ...args], { cwd: out, env, encoding: "utf8", windowsHide: true });
+  const git = (args: string[]) => {
+    const run = spawnSync("git", ["-c", "core.autocrlf=false", "-c", "init.defaultBranch=main", ...args], { cwd: out, encoding: "utf8", windowsHide: true });
     if (run.status !== 0) throw new Error(`git ${args[0]}: ${run.stderr || run.error?.message}`);
-    return run.stdout.trim();
   };
-  const write = (path: string, data: string | Buffer) => {
-    const file = join(out, path);
-    mkdirSync(dirname(file), { recursive: true });
-    writeFileSync(file, data);
+  git(["init", "--quiet"]);
+
+  const importer = spawn("git", ["fast-import", "--quiet", "--done"], { cwd: out, windowsHide: true, stdio: ["pipe", "pipe", "pipe"] });
+  let stderr = "";
+  importer.stderr.on("data", (d: Buffer) => (stderr += d.toString()));
+  const exited = new Promise<number>((done) => importer.on("close", (code) => done(code ?? 1)));
+  // Answers to `get-mark` come back on stdout, one line each, in order.
+  const lines = createInterface({ input: importer.stdout })[Symbol.asyncIterator]();
+  const send = (data: string | Buffer) => importer.stdin.write(data);
+  const data = (bytes: Buffer) => {
+    send(`data ${bytes.length}\n`);
+    send(bytes);
+    send("\n");
   };
 
-  git(["init", "--quiet"]);
+  const tree = new Map<string, Buffer>();
   const commits: { hash: string; subject: string }[] = [];
   let unlogged: { hash: string; subject: string }[] = [];
-  const commit = (subject: string, at: string) => {
-    git(["add", "--all"]);
-    git(["commit", "--quiet", "--message", subject], at);
-    const made = { hash: git(["rev-parse", "HEAD"]), subject };
+  let mark = 0;
+  const commit = async (subject: string, at: string, files: Map<string, Buffer>) => {
+    const when = `${Date.parse(at) / 1000} +0000`;
+    send(`commit refs/heads/main\nmark :${++mark}\nauthor ${WHO} ${when}\ncommitter ${WHO} ${when}\n`);
+    data(Buffer.from(`${subject}\n`, "utf8"));
+    for (const [path, bytes] of files) {
+      send(`M 100644 inline ${path}\n`);
+      data(bytes);
+      tree.set(path, bytes);
+    }
+    send(`\nget-mark :${mark}\n`);
+    const answer = await lines.next();
+    if (answer.done) throw new Error(`git fast-import stopped: ${stderr}`);
+    const made = { hash: String(answer.value).trim(), subject };
     commits.push(made);
     unlogged.push(made);
   };
 
   for (const step of steps()) {
-    for (const [path, text] of Object.entries(step.files)) write(path, text ?? demoBytes(path));
-    commit(step.subject, step.at);
+    const files = new Map(Object.entries(step.files).map(([path, text]) => [path, text === null ? demoBytes(path) : Buffer.from(text, "utf8")]));
+    await commit(step.subject, step.at, files);
     if (step.session) {
       // The log names the commits since the last log, as a session's own log does.
       const log = demo(step.session).replace(/## Commits\n[\s\S]*$/, `## Commits\n\n${unlogged.map((c) => `${c.hash.slice(0, 7)} ${c.subject}`).join("\n")}\n`);
-      write(step.session, log);
       const date = /\d{4}-\d{2}-\d{2}/.exec(step.session)![0];
-      commit(`docs(sessions): add the log of ${/session_\d+/.exec(step.session)![0].replace("_", " ")}`, `${date}T18:00:00+00:00`);
+      await commit(`docs(sessions): add the log of ${/session_\d+/.exec(step.session)![0].replace("_", " ")}`, `${date}T18:00:00+00:00`, new Map([[step.session, Buffer.from(log, "utf8")]]));
       unlogged = [];
     }
   }
 
   // Anything the story left out, so the result is the demo as it stands.
   const logs = new Set(steps().flatMap((s) => (s.session ? [s.session] : [])));
-  let rest = false;
+  const rest = new Map<string, Buffer>();
   for (const path of demoFiles()) {
-    if (logs.has(path)) continue;
-    const target = join(out, path);
     const bytes = demoBytes(path);
-    if (existsSync(target) && readFileSync(target).equals(bytes)) continue;
-    write(path, bytes);
-    rest = true;
+    if (!logs.has(path) && !tree.get(path)?.equals(bytes)) rest.set(path, bytes);
   }
-  if (rest) commit("the rest of the guide as it stands", "2026-12-01T10:00:00+00:00");
+  if (rest.size) await commit("the rest of the guide as it stands", "2026-12-01T10:00:00+00:00", rest);
+
+  send("done\n");
+  importer.stdin.end();
+  if ((await exited) !== 0) throw new Error(`git fast-import failed: ${stderr}`);
+  // Check the history out, with the line endings it was written with.
+  git(["reset", "--hard", "--quiet"]);
   return commits;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {
   const { values } = parseArgs({ options: { out: { type: "string", default: ".cache/demo-history" } } });
   const out = resolve(values.out!);
-  const commits = buildDemoHistory(out);
+  const commits = await buildDemoHistory(out);
   for (const c of commits) console.log(`${c.hash.slice(0, 7)} ${c.subject}`);
   console.log(`\n${commits.length} commits in ${out}`);
 }

@@ -10,7 +10,7 @@ import { commitFinder, readGit } from "./adapters/git.ts";
 import { readLedger } from "./adapters/ledger.ts";
 import { readMarkdown } from "./adapters/markdown.ts";
 import { type CommitRef, readSessions } from "./adapters/sessions.ts";
-import type { Commit } from "./git.ts";
+import type { Commit, Repository } from "./git.ts";
 import type { Manifest } from "./manifest.ts";
 import { type Entry, type Evidence, type Link, type RawLink, type Ref, mediaType } from "./model.ts";
 import type { Project } from "./project.ts";
@@ -30,6 +30,8 @@ export interface Graph {
   idPatterns: string[];
   /** The commits git read, newest first, when the manifest reads git. */
   commits: Commit[];
+  /** Whether the manifest reads git, and the repository it found: null when the project is in none. */
+  git: { reads: boolean; repository: Repository | null };
 }
 
 export function buildGraph(project: Project, manifest: Manifest): Graph {
@@ -49,6 +51,7 @@ export function buildGraph(project: Project, manifest: Manifest): Graph {
   const claimed = new Set<string>();
   const commitRefs: CommitRef[] = [];
   let commits: Commit[] = [];
+  const git: Graph["git"] = { reads: false, repository: null };
 
   const add = (list: Entry[]) => {
     for (const entry of list) {
@@ -70,6 +73,8 @@ export function buildGraph(project: Project, manifest: Manifest): Graph {
       add(r.entries);
       problems.push(...r.problems);
       commits = r.commits;
+      git.reads = true;
+      git.repository = r.repository;
     } else if (source.adapter === "session-log") {
       const r = readSessions(project, source, scan);
       add(r.entries);
@@ -139,7 +144,7 @@ export function buildGraph(project: Project, manifest: Manifest): Graph {
     push(outgoing, link.from, link);
     if (link.resolved) push(incoming, link.to, link);
   }
-  return { name: manifest.name, entries, links, outgoing, incoming, problems, builtAt: new Date().toISOString(), idPatterns, commits };
+  return { name: manifest.name, entries, links, outgoing, incoming, problems, builtAt: new Date().toISOString(), idPatterns, commits, git };
 }
 
 /**

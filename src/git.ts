@@ -1,5 +1,5 @@
 // Read-only access to a project's git history. Every call runs `git` with
-// arguments that only read: `log`, `show` and `rev-parse`. Nothing here
+// arguments that only read: `rev-parse`, `log` and `cat-file`. Nothing here
 // changes the repository, its index or its working tree.
 
 import { spawnSync } from "node:child_process";
@@ -31,22 +31,25 @@ function git(cwd: string, args: string[]): string {
   return run.stdout;
 }
 
-/** Whether `root` is inside a git work tree. */
-export function isRepository(root: string): boolean {
-  try {
-    return git(root, ["rev-parse", "--is-inside-work-tree"]).trim() === "true";
-  } catch {
-    return false;
-  }
+/** Where a project sits in git: its folder inside the repository, and the commit HEAD points at. */
+export interface Repository {
+  /** The project's folder relative to the top of its repository, with a trailing slash, or "" at the top. */
+  prefix: string;
+  /** Null in a repository with no commits yet. */
+  head: string | null;
 }
 
-/** The commit HEAD points at, or null in a repository with no commits yet. */
-export function head(root: string): string | null {
-  try {
-    return git(root, ["rev-parse", "--verify", "--quiet", "HEAD"]).trim() || null;
-  } catch {
-    return null;
-  }
+/**
+ * The repository `root` is in, or null when it is in none. One git call
+ * answers all of it, since on Windows each call costs tens of milliseconds.
+ */
+export function repository(root: string): Repository | null {
+  const run = spawnSync("git", ["rev-parse", "--is-inside-work-tree", "--show-prefix", "HEAD"], { cwd: root, encoding: "utf8", windowsHide: true });
+  if (run.error) throw new GitError(`git could not run: ${run.error.message}`);
+  const [inside, prefix = "", head = ""] = run.stdout.split("\n").map((l) => l.trim());
+  if (inside !== "true") return null;
+  // With no commits, HEAD does not resolve and git answers the word back.
+  return { prefix, head: run.status === 0 && /^[0-9a-f]{40,64}$/.test(head) ? head : null };
 }
 
 const RS = "\x1e";
@@ -59,7 +62,6 @@ const US = "\x1f";
  * as one at the top.
  */
 export function log(root: string, opts: { limit: number; paths?: string[] }): Commit[] {
-  if (!head(root)) return [];
   const out = git(root, [
     "log",
     `--max-count=${opts.limit}`,
@@ -88,32 +90,13 @@ export function log(root: string, opts: { limit: number; paths?: string[] }): Co
   return commits;
 }
 
-/** The commits that touched one project-relative file, oldest first, as hash and author date. */
-export function fileHistory(root: string, file: string, limit: number): { hash: string; at: string }[] {
-  if (!head(root)) return [];
-  const out = git(root, ["log", `--max-count=${limit}`, "--no-renames", `--format=%H${US}%aI`, "--", file]);
-  return out
-    .split("\n")
-    .filter(Boolean)
-    .map((line) => {
-      const [hash = "", at = ""] = line.split(US);
-      return { hash, at };
-    })
-    .reverse();
-}
-
-/** The project's folder relative to the top of its repository, with a trailing slash, or "" at the top. */
-export function prefix(root: string): string {
-  return git(root, ["rev-parse", "--show-prefix"]).trim();
-}
-
 /**
  * Many project-relative files at many commits, read by one git process. Each
  * answer is the file's text, or null where it did not exist at that commit.
  */
-export function showMany(root: string, wanted: { hash: string; file: string }[], pre = prefix(root)): (string | null)[] {
+export function showMany(root: string, wanted: { hash: string; file: string }[], prefix: string): (string | null)[] {
   if (wanted.length === 0) return [];
-  const input = wanted.map((w) => `${w.hash}:${pre}${w.file}\n`).join("");
+  const input = wanted.map((w) => `${w.hash}:${prefix}${w.file}\n`).join("");
   const run = spawnSync("git", ["cat-file", "--batch"], { cwd: root, input, maxBuffer: MAX_BUFFER, windowsHide: true });
   if (run.error) throw new GitError(`git could not run: ${run.error.message}`);
   if (run.status !== 0) throw new GitError(run.stderr.toString("utf8").trim().split("\n")[0] || "git cat-file failed");
@@ -135,13 +118,4 @@ export function showMany(root: string, wanted: { hash: string; file: string }[],
     at += size + 1;
   }
   return answers;
-}
-
-/** A project-relative file as it was at a commit, or null if it did not exist there. */
-export function show(root: string, hash: string, file: string): string | null {
-  try {
-    return git(root, ["show", `${hash}:./${file}`]).replace(/^\uFEFF/, "");
-  } catch {
-    return null;
-  }
 }

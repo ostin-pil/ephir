@@ -20,10 +20,13 @@ import { type CanvasData, canvasData } from "../canvas.ts";
 import { type LaidRecord, layoutGraph } from "../layout.ts";
 import { type HandChange, type HandRecord, applyChanges, handOf, parseChange } from "../placement.ts";
 import { type Graph, buildGraph, citations, entryPage, mediaPaths, summary, withHandLinks } from "../graph.ts";
+import { History } from "../history.ts";
+import { type SeenRecord, combine, observe, seenSince } from "../seen.ts";
 import { type Manifest, loadManifest } from "../manifest.ts";
 import { Project } from "../project.ts";
 import { Store } from "../store/store.ts";
 import { THUMB_SIZES, Thumbnails } from "../thumbs.ts";
+import { type TimelineData, timeline } from "../timeline.ts";
 import { trace } from "../trace.ts";
 
 export const TYPES: Record<string, string> = {
@@ -96,20 +99,44 @@ export class Index {
   private notesUnreadable: number;
   private handLinks: HandLinkRecord[];
   private handLinksUnreadable: number;
+  /** Each register and decision log's versions in git, parsed once. */
+  private readonly history: History;
+  /** What ephir has seen of the entries, as the store holds it. */
+  private seen: SeenRecord[];
+  private seenUnreadable: number;
+  private seenError: string | null = null;
+  private timelineCache: { graph: Graph; seen: SeenRecord[]; json: string } | null = null;
 
   constructor(root: string, manifestFile?: string, store = new Store(root)) {
     this.project = new Project(root);
     this.manifestFile = manifestFile;
     this.store = store;
     this.thumbs = new Thumbnails(this.project, store);
+    this.history = new History(this.project);
     ({ records: this.hand, unreadable: this.handUnreadable } = store.readPlacement());
     ({ records: this.laid, unreadable: this.laidUnreadable } = store.readLayout());
     this.laidText = JSON.stringify(this.laid);
     ({ records: this.notes, unreadable: this.notesUnreadable } = store.readNotes());
     ({ records: this.handLinks, unreadable: this.handLinksUnreadable } = store.readHandLinks());
+    ({ records: this.seen, unreadable: this.seenUnreadable } = store.readSeen());
     this.read = buildGraph(this.project, this.manifest());
     this.graph = withHandLinks(this.read, this.handLinks);
     this.media = mediaPaths(this.graph);
+    this.witness();
+  }
+
+  /** Notes in the store what this read of the project shows that ephir had not seen: new entries, changed statuses. */
+  private witness() {
+    const next = observe(this.seen, this.read, new Date().toISOString(), (file) => this.project.modified(file));
+    if (!next) return;
+    this.seen = next;
+    try {
+      this.store.writeSeen(next);
+      this.seenError = null;
+    } catch (err) {
+      // Kept in memory until the server stops; the timeline still has it.
+      this.seenError = (err as Error).message;
+    }
   }
 
   private manifest(): Manifest {
@@ -144,6 +171,22 @@ export class Index {
       this.canvasCache = { graph: this.graph, hand: this.hand, laid: this.laid, data, json: JSON.stringify(data) };
     }
     return this.canvasCache!.data;
+  }
+
+  /** The timeline, worked out once per read of the project. Reading the pages' history is the slow part, and it is kept. */
+  timeline(): TimelineData {
+    return JSON.parse(this.timelineJson()) as TimelineData;
+  }
+
+  timelineJson(): string {
+    // Built from the graph read from the project: a hand link changes nothing on the timeline.
+    if (this.timelineCache?.graph !== this.read || this.timelineCache.seen !== this.seen) {
+      const git = this.history.changes(this.read, this.manifest());
+      const changes = combine(this.read, git.changes, git.committed, this.seen);
+      const data = timeline(this.read, changes, { seenSince: seenSince(this.seen), problems: git.problems });
+      this.timelineCache = { graph: this.read, seen: this.seen, json: JSON.stringify(data) };
+    }
+    return this.timelineCache.json;
   }
 
   /** Forgets where the layout put things and lays the board out fresh. Hand placement stays. */
@@ -244,6 +287,8 @@ export class Index {
     if (lostLinks) problems.push(`${lostLinks} hand link${lostLinks === 1 ? " names" : "s name"} an entry no longer in the project; kept in case it returns`);
     if (this.notesUnreadable) problems.push(`${lines(this.notesUnreadable)} of the store's notes.jsonl could not be read and ${this.notesUnreadable === 1 ? "was" : "were"} left out`);
     if (this.handLinksUnreadable) problems.push(`${lines(this.handLinksUnreadable)} of the store's links.jsonl could not be read and ${this.handLinksUnreadable === 1 ? "was" : "were"} left out`);
+    if (this.seenUnreadable) problems.push(`${lines(this.seenUnreadable)} of the store's seen.jsonl could not be read and ${this.seenUnreadable === 1 ? "was" : "were"} left out`);
+    if (this.seenError) problems.push(`what ephir has seen could not be kept in the store, so changes it noticed lose their dates when the server stops: ${this.seenError}`);
     return problems;
   }
 
@@ -253,6 +298,7 @@ export class Index {
       this.graph = withHandLinks(this.read, this.handLinks);
       this.media = mediaPaths(this.graph);
       this.lastError = null;
+      this.witness();
     } catch (err) {
       // Keep serving the last good graph, and say why it is stale.
       this.lastError = (err as Error).message;
@@ -263,7 +309,9 @@ export class Index {
   watch(onRebuild?: () => void) {
     this.watcher = watch(this.project.root, { recursive: true }, (_event, name) => {
       const path = String(name ?? "").replaceAll("\\", "/");
-      if (/(^|\/)(\.git|node_modules)(\/|$)/.test(path) || path.startsWith(".claude/worktrees/")) return;
+      // A commit or a checkout writes .git/logs/HEAD; the rest of .git is git's business.
+      const commit = path === ".git/logs/HEAD";
+      if (!commit && (/(^|\/)(\.git|node_modules)(\/|$)/.test(path) || path.startsWith(".claude/worktrees/"))) return;
       if (this.timer) clearTimeout(this.timer);
       this.timer = setTimeout(() => {
         this.rebuild();
@@ -297,6 +345,7 @@ export function makeHandler(index: Index, options: AppOptions, port: () => numbe
     if (path === "/api/project") return json(res, projectInfo(index));
     if (path === "/api/entries") return json(res, [...index.graph.entries.values()].map(summary));
     if (path === "/api/canvas") return send(res, 200, "application/json; charset=utf-8", index.canvasJson());
+    if (path === "/api/timeline") return send(res, 200, "application/json; charset=utf-8", index.timelineJson());
     if (path === "/api/entry") {
       const id = url.searchParams.get("id") ?? "";
       const page = entryPage(index.graph, id);

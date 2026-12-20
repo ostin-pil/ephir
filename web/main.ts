@@ -15,9 +15,10 @@ import { closePalette, openPalette } from "./palette.ts";
 import { KIND_ORDER, getJson, h, kindIcon, loadSite, rank, site } from "./site.ts";
 import { store } from "./state.ts";
 import { type TableView, createTableView } from "./table-view.ts";
+import { type TimelineView, createTimelineView } from "./timeline-view.ts";
 import "./style.css";
 
-type ViewName = "canvas" | "table" | "pictures";
+type ViewName = "canvas" | "table" | "pictures" | "timeline";
 
 const page = document.getElementById("view")!;
 const workspace = document.getElementById("workspace")!;
@@ -38,6 +39,7 @@ const canvas: CanvasView = createCanvasView(data, { onOpen: openId, onFrame: (id
 (window as unknown as { ephir: unknown }).ephir = { canvas, store };
 let table: TableView | null = null;
 let grid: GridView | null = null;
+let timeline: TimelineView | null = null;
 
 const inspector = createInspector({
   onGo: (id) => {
@@ -50,6 +52,7 @@ const inspector = createInspector({
   onTrace: (id) => void toggleTrace(id),
   onClose: () => {
     store.select(null);
+    timeline?.deselect();
     inspector.show(null);
   },
 });
@@ -84,11 +87,12 @@ async function toggleTrace(id: string) {
   if (current === "canvas") canvas.fitTrace();
 }
 
-/** Shows a card in the current view: flies to it on the canvas, scrolls to it in the table. */
+/** Shows a card in the current view: flies to it on the canvas, scrolls to it in the table or the timeline. */
 function reveal(i: number) {
   store.select(i);
   if (current === "canvas") canvas.flyTo(i);
   else if (current === "table") table?.reveal(i);
+  else if (current === "timeline") timeline?.reveal(data.cards.id[i]!);
 }
 
 /** From the palette: an entry on the board is revealed; anything else opens its page. */
@@ -103,11 +107,16 @@ function showView(name: ViewName) {
   current = name;
   if (name === "table" && !table) table = createTableView(data, { onOpen: (i) => openId(data.cards.id[i]!) });
   if (name === "pictures" && !grid) grid = createGridView(data, { onOpen: (i) => openId(data.cards.id[i]!) });
-  const el = name === "canvas" ? canvas.element : name === "table" ? table!.element : grid!.element;
+  if (name === "timeline" && !timeline) timeline = createTimelineView(data, { onSelect: (id) => inspector.show(id), onOpen: openId });
+  const el = name === "canvas" ? canvas.element : name === "table" ? table!.element : name === "timeline" ? timeline!.element : grid!.element;
   if (el.parentElement !== views) views.append(el);
   for (const child of views.children) (child as HTMLElement).hidden = child !== el;
   for (const tab of document.querySelectorAll<HTMLAnchorElement>(".tabs a")) tab.setAttribute("aria-current", String(tab.dataset.view === name));
   if (name === "canvas") canvas.resized();
+  if (name === "timeline") {
+    timeline!.resized();
+    if (store.selected !== null) timeline!.reveal(data.cards.id[store.selected]!);
+  }
   if (name === "table") {
     table!.resized();
     if (store.selected !== null) table!.reveal(store.selected);
@@ -150,7 +159,7 @@ store.on("trace", () => {
   traceChip.replaceChildren(fly, clear);
 });
 
-// Routing: #/canvas (the default), #/table, #/pictures, #/e/<id> for a page.
+// Routing: #/canvas (the default), #/table, #/pictures, #/timeline, #/e/<id> for a page.
 
 async function route() {
   closePalette();
@@ -177,7 +186,7 @@ async function route() {
   workspace.hidden = false;
   document.body.classList.remove("reading");
   const [path, query = ""] = hash.slice(2).split("?");
-  const name: ViewName = path === "table" ? "table" : path === "pictures" ? "pictures" : "canvas";
+  const name: ViewName = path === "table" || path === "pictures" || path === "timeline" ? path : "canvas";
   showView(name);
   const params = new URLSearchParams(query);
   const focus = params.get("focus");
@@ -204,9 +213,11 @@ register(
   { id: "view-canvas", label: "Canvas", keys: ["1"], run: () => (location.hash = "#/canvas") },
   { id: "view-table", label: "Table", keys: ["2"], run: () => (location.hash = "#/table") },
   { id: "view-pictures", label: "Pictures", keys: ["3"], run: () => (location.hash = "#/pictures") },
+  { id: "view-timeline", label: "Timeline", keys: ["4"], run: () => (location.hash = "#/timeline") },
   { id: "fit", label: "Fit the whole board", keys: ["0"], run: () => canvas.fit(), when: () => onWorkspace() && current === "canvas" },
-  { id: "zoom-in", label: "Zoom in", keys: ["+", "="], run: () => canvas.zoomBy(1.4), when: () => onWorkspace() && current === "canvas" },
-  { id: "zoom-out", label: "Zoom out", keys: ["-"], run: () => canvas.zoomBy(1 / 1.4), when: () => onWorkspace() && current === "canvas" },
+  { id: "fit-timeline", label: "Fit the whole timeline", keys: ["0"], run: () => timeline?.fit(), when: () => onWorkspace() && current === "timeline" },
+  { id: "zoom-in", label: "Zoom in", keys: ["+", "="], run: () => (current === "timeline" ? timeline?.zoomBy(1.4) : canvas.zoomBy(1.4)), when: () => onWorkspace() && (current === "canvas" || current === "timeline") },
+  { id: "zoom-out", label: "Zoom out", keys: ["-"], run: () => (current === "timeline" ? timeline?.zoomBy(1 / 1.4) : canvas.zoomBy(1 / 1.4)), when: () => onWorkspace() && (current === "canvas" || current === "timeline") },
   { id: "links", label: "Show or hide every link", keys: ["l"], run: () => canvas.toggleAllLinks(), when: () => onWorkspace() && current === "canvas" },
   { id: "focus", label: "Fly to the selected entry", keys: ["f"], run: () => store.selected !== null && canvas.flyTo(store.selected), when: () => onWorkspace() && current === "canvas" && store.selected !== null },
   {
@@ -259,6 +270,7 @@ register(
       if (document.activeElement === filterInput) return filterInput.blur();
       if (inspector.current()) {
         store.select(null);
+        timeline?.deselect();
         inspector.show(null);
         return;
       }

@@ -51,7 +51,8 @@ export function createInspector(opts: { onGo: (id: string) => boolean; onOpen: (
 
     const groups = new Map<string, LinkView[]>();
     for (const l of links) {
-      if (l.relation === "in" && l.direction === "in") continue; // a frame's contents are on the board
+      // A frame's contents are on the board; a session's commits are not, so they are listed.
+      if (l.relation === "in" && l.direction === "in" && store.index(l.other.id) !== null) continue;
       if (l.origin === "store") continue; // shown apart, below the note
       const key = `${l.direction}:${l.relation}`;
       groups.set(key, [...(groups.get(key) ?? []), l]);

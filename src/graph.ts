@@ -6,8 +6,11 @@
 import { posix } from "node:path";
 import type { HandLinkRecord } from "./annotations.ts";
 import { readEntries } from "./adapters/entries.ts";
+import { commitFinder, readGit } from "./adapters/git.ts";
 import { readLedger } from "./adapters/ledger.ts";
 import { readMarkdown } from "./adapters/markdown.ts";
+import { type CommitRef, readSessions } from "./adapters/sessions.ts";
+import type { Commit, Repository } from "./git.ts";
 import type { Manifest } from "./manifest.ts";
 import { type Entry, type Evidence, type Link, type RawLink, type Ref, mediaType } from "./model.ts";
 import type { Project } from "./project.ts";
@@ -25,6 +28,10 @@ export interface Graph {
   problems: string[];
   builtAt: string;
   idPatterns: string[];
+  /** The commits git read, newest first, when the manifest reads git. */
+  commits: Commit[];
+  /** Whether the manifest reads git, and the repository it found: null when the project is in none. */
+  git: { reads: boolean; repository: Repository | null };
 }
 
 export function buildGraph(project: Project, manifest: Manifest): Graph {
@@ -42,6 +49,9 @@ export function buildGraph(project: Project, manifest: Manifest): Graph {
   const problems: string[] = [];
   const claims = new Map<string, string>();
   const claimed = new Set<string>();
+  const commitRefs: CommitRef[] = [];
+  let commits: Commit[] = [];
+  const git: Graph["git"] = { reads: false, repository: null };
 
   const add = (list: Entry[]) => {
     for (const entry of list) {
@@ -58,7 +68,21 @@ export function buildGraph(project: Project, manifest: Manifest): Graph {
   // pages another adapter already read.
   for (const source of manifest.sources) {
     if (source.adapter === "markdown") continue;
-    if (source.adapter === "klin-ledger") {
+    if (source.adapter === "git") {
+      const r = readGit(project, source);
+      add(r.entries);
+      problems.push(...r.problems);
+      commits = r.commits;
+      git.reads = true;
+      git.repository = r.repository;
+    } else if (source.adapter === "session-log") {
+      const r = readSessions(project, source, scan);
+      add(r.entries);
+      raw.push(...r.links);
+      commitRefs.push(...r.commits);
+      for (const [path, id] of r.claims) claims.set(path, id);
+      r.files.forEach((f) => claimed.add(f));
+    } else if (source.adapter === "klin-ledger") {
       const r = readLedger(project, source, scan);
       add(r.entries);
       raw.push(...r.links);
@@ -80,7 +104,23 @@ export function buildGraph(project: Project, manifest: Manifest): Graph {
     r.files.forEach((f) => claimed.add(f));
   }
 
+  // A session's commits are `in` it, found among the commits git read; a hash
+  // git did not read (a rebased commit, a history cut short) stays in the text.
+  const findCommit = commitFinder(commits);
+  for (const ref of commitRefs) {
+    const c = findCommit(ref.hash);
+    if (c && entries.has(c.short)) raw.push({ from: c.short, to: { type: "id", value: ref.session }, relation: "in", evidence: ref.evidence });
+  }
+
   const resolve = makeResolver(project, entries, claims);
+  // A commit touches the entries its files already are. It makes none of its own.
+  for (const c of commits) {
+    if (!entries.has(c.short)) continue;
+    for (const file of c.files) {
+      const to = claims.get(file) ?? (entries.has(file) ? file : null);
+      if (to) raw.push({ from: c.short, to: { type: "id", value: to }, relation: "touches", evidence: { file, quote: c.subject } });
+    }
+  }
   const merged = new Map<string, Link>();
   for (const link of raw) {
     const to = resolve(link.to);
@@ -104,7 +144,7 @@ export function buildGraph(project: Project, manifest: Manifest): Graph {
     push(outgoing, link.from, link);
     if (link.resolved) push(incoming, link.to, link);
   }
-  return { name: manifest.name, entries, links, outgoing, incoming, problems, builtAt: new Date().toISOString(), idPatterns };
+  return { name: manifest.name, entries, links, outgoing, incoming, problems, builtAt: new Date().toISOString(), idPatterns, commits, git };
 }
 
 /**

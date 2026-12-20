@@ -44,8 +44,9 @@ export const RELATIONS: Record<string, [string, string]> = {
   "made-by": ["Made by", "Made"],
   mentions: ["Mentions", "Mentioned by"],
   in: ["Part of", "Contains"],
+  touches: ["Touches", "Touched by"],
 };
-export const RELATION_ORDER = ["take", "flip", "leave-alone", "supersedes", "derived-from", "made-by", "shows", "mentions", "in"];
+export const RELATION_ORDER = ["take", "flip", "leave-alone", "supersedes", "derived-from", "made-by", "shows", "mentions", "in", "touches"];
 export const KIND_ORDER = ["inspiration", "ruling", "brief", "section", "asset", "maker", "session", "commit", "file"];
 export const KIND_LABEL: Record<string, string> = {
   inspiration: "Inspirations",
@@ -136,6 +137,11 @@ const ICONS: Record<string, string> = {
   commit: "M1.5 7h3M9.5 7h3M7 4.8a2.2 2.2 0 1 0 0 4.4 2.2 2.2 0 0 0 0-4.4z",
   file: "M3 1.5h5l3 3v8H3zM8 1.5v3h3",
 };
+
+/** The kind's icon as an SVG path on a 14 by 14 box, for drawing on a canvas. */
+export function kindIconPath(kind: string): string {
+  return ICONS[kind] ?? ICONS.file!;
+}
 
 /** The kind's icon as inline SVG, in the kind's colour unless told otherwise. */
 export function kindIcon(kind: string, colour = kindColour(kind)): SVGSVGElement {

@@ -6,6 +6,8 @@
       "statuses": ["proposed", "accepted", "superseded", "rejected"] },
     { "adapter": "register", "kind": "brief", "id": "B\\d+", "paths": ["docs/briefs.md"] },
     { "adapter": "klin-ledger", "paths": ["assets/ledger.jsonl"] },
+    { "adapter": "session-log", "paths": ["sessions/*.md"] },
+    { "adapter": "git" },
     { "adapter": "markdown", "paths": ["README.md", "docs/**/*.md"] }
   ]
 }

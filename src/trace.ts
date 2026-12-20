@@ -20,8 +20,12 @@
 
 import { type Graph, type Summary, summary } from "./graph.ts";
 
-/** Relations a trace does not follow. `in` is structure (a section in its page), not lineage. */
-export const TRACE_SKIPS = new Set(["in"]);
+/**
+ * Relations a trace does not follow. `in` is structure (a section in its
+ * page), not lineage, and a commit that `touches` a file changed it without
+ * being what it came from or led to.
+ */
+export const TRACE_SKIPS = new Set(["in", "touches"]);
 
 /** The order of provenance, earliest first, that a mention must follow. */
 export const TRACE_ORDER = ["inspiration", "ruling", "brief", "asset"];

@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import sharp from "sharp";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { KEEP_GONE_DAYS } from "../src/layout.ts";
 import { Index, makeHandler } from "../src/server/app.ts";
 import { Store } from "../src/store/store.ts";
 
@@ -226,6 +227,26 @@ describe("the layout kept in the store", () => {
     const again = kept.relayout();
     expect(again.frames.find((x) => x.id === f.id)!.x).toBe(f.x);
     expect(store.readLayout().records.find((r) => r.id === f.id)).toMatchObject({ x: f.x });
+    rmSync(join(store.dir, ".."), { recursive: true, force: true });
+  });
+
+  it("dates the places of what has gone, and forgets those gone too long", () => {
+    const store = new Store(DEMO, mkdtempSync(join(tmpdir(), "ephir-gone-")));
+    new Index(DEMO, undefined, store).canvas();
+    const day = (ago: number) => new Date(Date.now() - ago * 86_400_000).toISOString().slice(0, 10);
+    const far = (id: string, y: number) => ({ kind: "frame" as const, id, x: 0, y, w: 300, h: 200 });
+    store.writeLayout([
+      ...store.readLayout().records,
+      far("old.md", 90_000),
+      { ...far("recent.md", 91_000), gone: day(3) },
+      { ...far("stale.md", 92_000), gone: day(KEEP_GONE_DAYS + 5) },
+    ]);
+    new Index(DEMO, undefined, store).canvas();
+    const kept = new Map(store.readLayout().records.map((r) => [r.id, r]));
+    expect(kept.get("old.md")?.gone).toBe(day(0));
+    expect(kept.get("recent.md")?.gone).toBe(day(3));
+    expect(kept.has("stale.md")).toBe(false);
+    expect(kept.get("docs/decisions.md")?.gone).toBeUndefined();
     rmSync(join(store.dir, ".."), { recursive: true, force: true });
   });
 

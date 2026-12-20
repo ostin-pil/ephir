@@ -7,9 +7,11 @@
 // so adding entries never moves what is already on the board: a frame keeps
 // its place, a card its column and its order in it. A new card goes to the
 // foot of its frame's shortest column, a new frame on a shelf below the rest.
+// A frame that has grown makes room: the frames laid below it move down, and
+// those to its right move across, so growth never lands on a neighbour.
 // A record whose frame or card has gone is kept, so it comes back to its old
-// place. Hand placement, also in the store, comes on top of this and always
-// wins (src/placement.ts).
+// place, for KEEP_GONE_DAYS after the layout first missed it. Hand placement,
+// also in the store, comes on top of this and always wins (src/placement.ts).
 
 import { forceCollide, forceLink, forceManyBody, forceSimulation, forceX, forceY } from "d3-force";
 import { posix } from "node:path";
@@ -24,6 +26,8 @@ export const CARD_H = 80;
 export const MEDIA_H = 220;
 export const GAP = 16;
 export const GROUP_GAP = 120;
+/** How long the layout keeps the place of a frame or card that has gone, in case it returns. */
+export const KEEP_GONE_DAYS = 30;
 
 export interface Box {
   x: number;
@@ -67,27 +71,37 @@ export interface Layout {
  * The automatic layout as it was last laid. A frame's record is where the
  * layout put it, before any hand placement, and its size then; a card's is the
  * column it sits in and its order there, so a card that grows pushes down only
- * the cards below it.
+ * the cards below it. A record of something no longer on the board carries
+ * the day the layout first missed it.
  */
 export type LaidRecord =
-  | { kind: "frame"; id: string; x: number; y: number; w: number; h: number }
-  | { kind: "card"; id: string; frame: string; col: number; seq: number };
+  | { kind: "frame"; id: string; x: number; y: number; w: number; h: number; gone?: string }
+  | { kind: "card"; id: string; frame: string; col: number; seq: number; gone?: string };
 
 type LaidCard = Extract<LaidRecord, { kind: "card" }>;
 type LaidFrame = Extract<LaidRecord, { kind: "frame" }>;
 
 const count = (v: unknown, max: number): v is number => Number.isInteger(v) && (v as number) >= 0 && (v as number) <= max;
+const DAY = /^\d{4}-\d{2}-\d{2}$/;
+const day = (v: unknown): v is string => typeof v === "string" && DAY.test(v) && !Number.isNaN(Date.parse(v));
 
 /** A laid record read from the store, or null when it is not one. */
 export function parseLaid(value: unknown): LaidRecord | null {
   if (!value || typeof value !== "object") return null;
   const v = value as Record<string, unknown>;
   if (!name(v.id)) return null;
+  if (v.gone !== undefined && !day(v.gone)) return null;
+  const gone = v.gone === undefined ? {} : { gone: v.gone };
   if (v.kind === "frame" && coordinate(v.x) && coordinate(v.y) && coordinate(v.w) && coordinate(v.h) && v.w >= 0 && v.h >= 0) {
-    return { kind: "frame", id: v.id, x: Math.round(v.x), y: Math.round(v.y), w: Math.round(v.w), h: Math.round(v.h) };
+    return { kind: "frame", id: v.id, x: Math.round(v.x), y: Math.round(v.y), w: Math.round(v.w), h: Math.round(v.h), ...gone };
   }
-  if (v.kind === "card" && name(v.frame) && count(v.col, 10_000) && count(v.seq, 1e7)) return { kind: "card", id: v.id, frame: v.frame, col: v.col, seq: v.seq };
+  if (v.kind === "card" && name(v.frame) && count(v.col, 10_000) && count(v.seq, 1e7)) return { kind: "card", id: v.id, frame: v.frame, col: v.col, seq: v.seq, ...gone };
   return null;
+}
+
+/** Whole days from one ISO day to another. */
+function daysBetween(from: string, to: string): number {
+  return Math.round((Date.parse(to) - Date.parse(from)) / 86_400_000);
 }
 
 export type Placement = "shelf" | "force";
@@ -176,7 +190,11 @@ function line(e: Entry): number {
 
 const NO_HAND: Hand = { frames: new Map(), cards: new Map() };
 
-export function layoutGraph(graph: Graph, placement: Placement = "shelf", hand: Hand = NO_HAND, before: LaidRecord[] = []): Layout {
+/**
+ * Lays the board out. `before` is what was laid the last time, and `now` dates
+ * the records of what has gone since.
+ */
+export function layoutGraph(graph: Graph, placement: Placement = "shelf", hand: Hand = NO_HAND, before: LaidRecord[] = [], now: Date = new Date()): Layout {
   const groups = new Map<string, Entry[]>();
   for (const entry of graph.entries.values()) {
     const g = groupOf(entry, graph);
@@ -186,9 +204,13 @@ export function layoutGraph(graph: Graph, placement: Placement = "shelf", hand: 
     else groups.set(g, [entry]);
   }
 
+  // The records of what has gone are kept until they have been gone too long.
+  const today = now.toISOString().slice(0, 10);
+  const kept = before.filter((r) => r.gone === undefined || daysBetween(r.gone, today) <= KEEP_GONE_DAYS);
+
   const laidFrames = new Map<string, LaidFrame>();
   const laidCards = new Map<string, LaidCard[]>();
-  for (const r of before) {
+  for (const r of kept) {
     if (r.kind === "frame") laidFrames.set(r.id, r);
     else {
       const list = laidCards.get(r.frame);
@@ -223,34 +245,54 @@ export function layoutGraph(graph: Graph, placement: Placement = "shelf", hand: 
   // Folders together, then by name, so neighbours on disk are neighbours here.
   frames.sort((a, b) => a.id.localeCompare(b.id));
 
+  // Where the frames that have gone were laid, moved if a frame grew into them.
+  const goneFrames = new Map<string, Box>();
   if (laidFrames.size === 0) {
     if (placement === "force") placeByForce(frames, graph);
     else placeOnShelves(frames);
   } else {
-    // Frames laid before stay where they were; new ones go on shelves below
-    // everything on the board, including the places of frames that have gone
-    // and frames the owner moved, so nothing new lands on any of them.
+    // Frames laid before stay where they were, unless one that grew needs the
+    // room; new ones go on shelves below everything on the board, including
+    // the places of frames that have gone and frames the owner moved, so
+    // nothing new lands on any of them.
     const fresh: Frame[] = [];
-    const taken: Box[] = [...laidFrames.values()];
+    const rooms: Room[] = [];
+    const taken: Box[] = [];
+    const present = new Set(frames.map((f) => f.id));
     for (const f of frames) {
       const was = laidFrames.get(f.id);
       if (was) {
         f.x = was.x;
         f.y = was.y;
-        taken.push(f);
+        // A frame the owner moved has its place; the layout's for it is empty board.
+        if (hand.frames.has(f.id)) taken.push(was);
+        else rooms.push({ box: f, was });
       } else fresh.push(f);
       const put = hand.frames.get(f.id);
       if (put) taken.push({ x: put.x, y: put.y, w: f.w, h: f.h });
     }
+    for (const r of laidFrames.values()) {
+      if (present.has(r.id)) continue;
+      const box = { x: r.x, y: r.y, w: r.w, h: r.h };
+      goneFrames.set(r.id, box);
+      rooms.push({ box, was: r });
+    }
+    makeRoom(rooms);
+    taken.push(...rooms.map((r) => r.box));
     if (fresh.length) {
       const below = boundsOf(taken);
       placeOnShelves(fresh, below.x, below.y + below.h + GROUP_GAP, below.w);
     }
   }
 
-  // What was laid, kept for next time: the records of what has gone, then
-  // every frame and card on the board now, before any hand placement.
-  const laid = new Map<string, LaidRecord>(before.map((r) => [`${r.kind}\0${r.id}`, r]));
+  // What was laid, kept for next time: the records of what has gone, dated
+  // the first day they were missed, then every frame and card on the board
+  // now, before any hand placement.
+  const laid = new Map<string, LaidRecord>();
+  for (const r of kept) {
+    const moved = r.kind === "frame" ? goneFrames.get(r.id) : undefined;
+    laid.set(`${r.kind}\0${r.id}`, { ...r, ...(moved && { x: moved.x, y: moved.y }), gone: r.gone ?? today });
+  }
   for (const f of frames) {
     laid.set(`frame\0${f.id}`, { kind: "frame", id: f.id, x: f.x, y: f.y, w: f.w, h: f.h });
     for (const c of packed.get(f.id)!.cards) laid.set(`card\0${c.id}`, { kind: "card", id: c.id, frame: f.id, col: c.col, seq: c.seq });
@@ -285,6 +327,53 @@ export function layoutGraph(graph: Graph, placement: Placement = "shelf", hand: 
     cards.push(...members);
   }
   return { cards, frames, bounds: boundsOf(frames), laid: sortRecords([...laid.values()]) };
+}
+
+interface Room {
+  /** Where the frame is now, moved in place. */
+  box: Box;
+  /** Where it was laid, and its size then. */
+  was: Box;
+}
+
+/**
+ * Makes room for frames that have grown since they were laid. A frame that
+ * was below a grown one, across their shared width, moves down to keep the
+ * gap it had (up to the layout's own gap), and one that was to its right
+ * moves across the same way; a frame that moves makes room in turn. Nothing
+ * moves up or left, nothing that has not grown pushes, and a frame that was
+ * already overlapping another before stays as it was.
+ */
+function makeRoom(rooms: Room[]) {
+  const changed = ({ box: b, was: w }: Room) => b.x !== w.x || b.y !== w.y || b.w !== w.w || b.h !== w.h;
+  const across = (a0: number, a1: number, b0: number, b1: number) => a0 < b1 && b0 < a1;
+  // Each pass moves frames only down or right, so it settles; the bound is a guard.
+  for (let pass = 0; pass <= rooms.length; pass++) {
+    let moved = false;
+    for (const a of rooms) {
+      if (!changed(a)) continue;
+      const aBottom = a.was.y + a.was.h;
+      const aRight = a.was.x + a.was.w;
+      for (const b of rooms) {
+        if (b === a) continue;
+        if (b.was.y >= aBottom && across(a.box.x, a.box.x + a.box.w, b.box.x, b.box.x + b.box.w)) {
+          const need = a.box.y + a.box.h + Math.min(GROUP_GAP, b.was.y - aBottom);
+          if (b.box.y < need) {
+            b.box.y = need;
+            moved = true;
+          }
+        }
+        if (b.was.x >= aRight && across(a.box.y, a.box.y + a.box.h, b.box.y, b.box.y + b.box.h)) {
+          const need = a.box.x + a.box.w + Math.min(GROUP_GAP, b.was.x - aRight);
+          if (b.box.x < need) {
+            b.box.x = need;
+            moved = true;
+          }
+        }
+      }
+    }
+    if (!moved) return;
+  }
 }
 
 /**

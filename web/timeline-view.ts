@@ -63,7 +63,14 @@ export interface TimelineView {
   resized(): void;
   fit(): void;
   zoomBy(factor: number): void;
+  /** Scrolls to an entry, once the history is read if it is not yet. */
   reveal(id: string): void;
+  /** Selects an entry, on the board or off it (a commit), and scrolls to it. */
+  select(id: string): void;
+  /** Whether an entry is on the timeline; false until the history is read. */
+  has(id: string): boolean;
+  /** Settles once the history is read, or could not be. */
+  ready: Promise<void>;
   deselect(): void;
 }
 
@@ -88,8 +95,13 @@ export function createTimelineView(data: CanvasData, opts: { onSelect: (id: stri
   let hovered: Placed | null = null;
   let frame = 0;
   let gitRead = false;
+  let loaded = false;
+  /** What to scroll to once the history is read. */
+  let pending: string | null = null;
 
-  void getJson<TimelineData>("/api/timeline").then(load, (err: Error) => (info.textContent = `The timeline could not be read: ${err.message}`));
+  const ready = getJson<TimelineData>("/api/timeline").then(load, (err: Error) => {
+    info.textContent = `The timeline could not be read: ${err.message}`;
+  });
 
   function load(t: TimelineData) {
     const changesOf = new Map<string, StatusChange[]>();
@@ -120,6 +132,7 @@ export function createTimelineView(data: CanvasData, opts: { onSelect: (id: stri
     gitRead = t.git === "read";
     info.replaceChildren(summaryText(t));
     view.fitted = false;
+    loaded = true;
     resized();
   }
 
@@ -207,6 +220,7 @@ export function createTimelineView(data: CanvasData, opts: { onSelect: (id: stri
       scrollTo(view.y);
       draw();
     }
+    if (pending && loaded) reveal(pending);
   }
 
   function draw() {
@@ -651,11 +665,19 @@ export function createTimelineView(data: CanvasData, opts: { onSelect: (id: stri
   matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw);
 
   function reveal(id: string) {
+    if (!loaded || width === 0) {
+      pending = id;
+      return;
+    }
+    pending = null;
     const p = byId.get(id);
     if (!p) return;
+    // Selecting can open the inspector beside the plot, which narrows it before the resize is observed.
+    if (plot.getBoundingClientRect().width !== width) resized();
     const lane = lanes[p.lane]!;
     const span = Math.max(p.t1 - p.t0, 0);
-    if (x(p.t0) < LABEL_W + 20 || x(p.t1) > width - 20) view.t0 = p.t0 + span / 2 - plotW() / 2 / view.scale;
+    // Room on the right for the item's label.
+    if (x(p.t0) < LABEL_W + 20 || x(p.t1) > width - 140) view.t0 = p.t0 + span / 2 - plotW() / 2 / view.scale;
     const y = lane.top + LANE_PAD + p.row * ROW_H;
     if (y < view.y || y + ROW_H > view.y + height - AXIS_H) scrollTo(y - (height - AXIS_H) / 2);
     draw();
@@ -667,6 +689,14 @@ export function createTimelineView(data: CanvasData, opts: { onSelect: (id: stri
     fit,
     zoomBy: (factor: number) => zoomAt(LABEL_W + plotW() / 2, factor),
     reveal,
+    select(id) {
+      const p = byId.get(id);
+      if (!p) return;
+      choose(p);
+      reveal(id);
+    },
+    has: (id) => byId.has(id),
+    ready,
     deselect: () => {
       if (selected && store.index(selected) === null) setSelected(null);
     },

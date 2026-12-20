@@ -19,12 +19,30 @@ export interface GitResult {
   problems: string[];
 }
 
+/**
+ * The last log read for each project folder and source, and the HEAD it was
+ * read at. A log is fixed by HEAD, so while HEAD stays put a rebuild skips the
+ * `log` call and keeps only the `rev-parse` that finds HEAD.
+ */
+const logs = new Map<string, { head: string; commits: Commit[] }>();
+
 export function readGit(project: Project, source: GitSource): GitResult {
   const result: GitResult = { entries: [], commits: [], repository: null, problems: [] };
+  const limit = source.limit ?? DEFAULT_COMMIT_LIMIT;
+  const key = JSON.stringify([project.root, limit, source.paths ?? []]);
   try {
     result.repository = repository(project.root);
-    if (!result.repository?.head) return result;
-    result.commits = log(project.root, { limit: source.limit ?? DEFAULT_COMMIT_LIMIT, paths: source.paths });
+    const head = result.repository?.head;
+    if (!head) {
+      logs.delete(key);
+      return result;
+    }
+    const kept = logs.get(key);
+    if (kept?.head === head) result.commits = kept.commits;
+    else {
+      result.commits = log(project.root, { limit, paths: source.paths });
+      logs.set(key, { head, commits: result.commits });
+    }
   } catch (err) {
     if (!(err instanceof GitError)) throw err;
     result.problems.push(`git could not be read: ${err.message}`);

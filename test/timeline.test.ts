@@ -1,6 +1,7 @@
 // Session logs, git and the timeline, over the demo built into a repository
 // of its own with its made-up November (scripts/demo-history.ts).
 
+import { spawnSync } from "node:child_process";
 import { cpSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { type Server, createServer } from "node:http";
 import type { AddressInfo } from "node:net";
@@ -8,6 +9,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildDemoHistory } from "../scripts/demo-history.ts";
+import { readGit } from "../src/adapters/git.ts";
 import { readSessionLog, sessionId } from "../src/adapters/sessions.ts";
 import { canvasData } from "../src/canvas.ts";
 import { buildGraph } from "../src/graph.ts";
@@ -99,6 +101,34 @@ describe("git and the session logs, over the demo's history", () => {
     expect(touched).toEqual(["docs/briefs.md", "docs/plates.md", "plate-01"]);
     const t = trace(g, "plate-01")!;
     expect([...t.back, ...t.forward].some((n) => n.kind === "commit")).toBe(false);
+  });
+});
+
+describe("reading git again", () => {
+  it("skips the log while HEAD stays put, and reads it again once HEAD moves", () => {
+    const root = join(TMP, "moving-head");
+    cpSync(join(REPO, "docs"), join(root, "docs"), { recursive: true });
+    const git = (...args: string[]) => {
+      const run = spawnSync("git", ["-c", "user.name=Ephir Test", "-c", "user.email=test@example.invalid", "-c", "init.defaultBranch=main", ...args], { cwd: root, encoding: "utf8", windowsHide: true });
+      expect(run.status, run.stderr).toBe(0);
+    };
+    git("init", "-q");
+    git("add", ".");
+    git("commit", "-q", "-m", "the pages");
+    const project = new Project(root);
+    const first = readGit(project, { adapter: "git" });
+    expect(first.commits.map((c) => c.subject)).toEqual(["the pages"]);
+    // The same commits, not a second read of them.
+    expect(readGit(project, { adapter: "git" }).commits).toBe(first.commits);
+    // Another source over the same folder keeps a log of its own.
+    expect(readGit(project, { adapter: "git", limit: 5 }).commits).not.toBe(first.commits);
+
+    writeFileSync(join(root, "docs", "added.md"), "# Added\n");
+    git("add", ".");
+    git("commit", "-q", "-m", "a page added");
+    const moved = readGit(project, { adapter: "git" });
+    expect(moved.commits.map((c) => c.subject)).toEqual(["a page added", "the pages"]);
+    expect(moved.entries.map((e) => e.title)).toEqual(["a page added", "the pages"]);
   });
 });
 

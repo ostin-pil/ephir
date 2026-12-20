@@ -1,6 +1,7 @@
 // The inspector: one docked panel beside the canvas or table, showing the
-// selected entry. It never opens on hover. Links in it select their target
-// and fly to it when the target is on the board, and open its page otherwise.
+// selected entry. It never opens on hover. Links in it go where the palette
+// goes: to the target on the board, to the timeline for one kept off the
+// board (a commit), and to its page otherwise. Ctrl or Cmd opens the page.
 
 import type { EntryPage, LinkView } from "../src/graph.ts";
 import type { TraceNode } from "../src/trace.ts";
@@ -15,7 +16,7 @@ export interface Inspector {
   current(): string | null;
 }
 
-export function createInspector(opts: { onGo: (id: string) => boolean; onOpen: (id: string) => void; onTrace: (id: string) => void; onClose: () => void }): Inspector {
+export function createInspector(opts: { onGo: (id: string) => void; onOpen: (id: string) => void; onTrace: (id: string) => void; onClose: () => void }): Inspector {
   const body = h("div", { class: "inspector-body" });
   const close = h("button", { class: "tool inspector-close", type: "button", title: "Close (Esc)", "aria-label": "Close" }, "×");
   const element = h("aside", { class: "inspector", "aria-label": "Selected entry", hidden: "" }, close, body);
@@ -27,8 +28,8 @@ export function createInspector(opts: { onGo: (id: string) => boolean; onOpen: (
   element.addEventListener("click", (e) => {
     const a = (e.target as HTMLElement).closest("a[href^='#/e/']");
     if (!a || e.ctrlKey || e.metaKey) return;
-    const id = decodeURIComponent(a.getAttribute("href")!.slice(4));
-    if (opts.onGo(id)) e.preventDefault();
+    e.preventDefault();
+    opts.onGo(decodeURIComponent(a.getAttribute("href")!.slice(4)));
   });
 
   async function render(id: string) {

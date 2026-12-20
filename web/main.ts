@@ -42,12 +42,7 @@ let grid: GridView | null = null;
 let timeline: TimelineView | null = null;
 
 const inspector = createInspector({
-  onGo: (id) => {
-    const i = store.index(id);
-    if (i === null) return false;
-    reveal(i);
-    return true;
-  },
+  onGo: (id) => void go(id),
   onOpen: openId,
   onTrace: (id) => void toggleTrace(id),
   onClose: () => {
@@ -95,19 +90,40 @@ function reveal(i: number) {
   else if (current === "timeline") timeline?.reveal(data.cards.id[i]!);
 }
 
-/** From the palette: an entry on the board is revealed; anything else opens its page. */
-function go(id: string) {
+/** The timeline, made the first time anything asks for it; it reads its history in the background until shown. */
+function ensureTimeline(): TimelineView {
+  timeline ??= createTimelineView(data, { onSelect: (id) => inspector.show(id), onOpen: openId });
+  return timeline;
+}
+
+/** Whether an entry is on the timeline, once the timeline's history is read. */
+async function onTimeline(id: string): Promise<boolean> {
+  const t = ensureTimeline();
+  await t.ready;
+  return t.has(id);
+}
+
+/**
+ * From the palette or the inspector: an entry on the board is revealed in the
+ * current view; one kept off the board but on the timeline (a commit) is
+ * selected there; anything else opens its page.
+ */
+async function go(id: string) {
   const i = store.index(id);
-  if (i === null) return openId(id);
-  if (!location.hash.startsWith("#/e/")) return reveal(i);
-  location.hash = `#/canvas?focus=${encodeURIComponent(id)}`;
+  if (i !== null) {
+    if (!location.hash.startsWith("#/e/")) return reveal(i);
+    location.hash = `#/canvas?focus=${encodeURIComponent(id)}`;
+    return;
+  }
+  if (await onTimeline(id)) location.hash = `#/timeline?focus=${encodeURIComponent(id)}`;
+  else openId(id);
 }
 
 function showView(name: ViewName) {
   current = name;
   if (name === "table" && !table) table = createTableView(data, { onOpen: (i) => openId(data.cards.id[i]!) });
   if (name === "pictures" && !grid) grid = createGridView(data, { onOpen: (i) => openId(data.cards.id[i]!) });
-  if (name === "timeline" && !timeline) timeline = createTimelineView(data, { onSelect: (id) => inspector.show(id), onOpen: openId });
+  if (name === "timeline") ensureTimeline();
   const el = name === "canvas" ? canvas.element : name === "table" ? table!.element : name === "timeline" ? timeline!.element : grid!.element;
   if (el.parentElement !== views) views.append(el);
   for (const child of views.children) (child as HTMLElement).hidden = child !== el;
@@ -172,11 +188,21 @@ async function route() {
     const id = decodeURIComponent(hash.slice(4));
     await renderEntry(page, id);
     const i = store.index(id);
+    const actions = h("p", { class: "entry-actions" });
     if (i !== null) {
       const back = h("a", { class: "button", href: `#/canvas?focus=${encodeURIComponent(id)}` }, "Show on the canvas");
       const lit = h("a", { class: "button", href: `#/canvas?trace=${encodeURIComponent(id)}`, title: "Light where it came from and what it led to" }, "Trace on the canvas");
-      page.querySelector(".entry-head")?.append(h("p", { class: "entry-actions" }, back, " ", lit));
+      actions.append(back, " ", lit);
     }
+    const head = page.querySelector(".entry-head");
+    if (head && i !== null) head.append(actions);
+    // The timeline's button comes once its history is read, if the page is still open.
+    void onTimeline(id).then((on) => {
+      if (!on || location.hash !== hash || !head?.isConnected) return;
+      if (actions.childNodes.length) actions.append(" ");
+      actions.append(h("a", { class: "button", href: `#/timeline?focus=${encodeURIComponent(id)}` }, "Show on the timeline"));
+      if (!actions.isConnected) head.append(actions);
+    });
     window.scrollTo(0, 0);
     await mountModels(page);
     return;
@@ -193,6 +219,7 @@ async function route() {
   if (focus) {
     const i = store.index(focus);
     if (i !== null) requestAnimationFrame(() => reveal(i));
+    else if (name === "timeline") void timeline!.ready.then(() => timeline!.select(focus));
   }
   const traced = params.get("trace");
   if (traced) {

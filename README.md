@@ -22,7 +22,7 @@ sortable table and a wall of pictures, with one shared filter and selection,
 and each entry has a full page with its text, pictures, turning 3D models and
 every link with the line it was read from.
 
-Pictures and 3D models show on the canvas too, drawn by WebGL from thumbnails that ephir makes once and keeps in its store, and the model under the pointer turns. Cards and frames can be dragged where you want them, and stay there across reloads and rebuilds. Press T on a card to trace it: the chain back to what it came from and forward to what it led to lights up on the canvas and narrows the table and the pictures. Press N to write a note of your own on an entry, in Markdown, and use "Link by hand…" to join two entries the project doesn't link yet, with a relation and a reason; both are kept in ephir's store, and the trace and the canvas follow hand links like any other.
+Pictures and 3D models show on the canvas too, drawn by WebGL from thumbnails that ephir makes once and keeps in its store, and the model under the pointer turns. Cards and frames can be dragged where you want them, and stay there across reloads and rebuilds. Every card has its kind's colour, in full when it is lit and paled when it isn't: select a card to light its neighbours, or filter to light what matches. Press T on a card to trace it: the chain back to what it came from and forward to what it led to lights up on the canvas and narrows the table and the pictures. Press N to write a note of your own on an entry, in Markdown, and use "Link by hand…" to join two entries the project doesn't link yet, with a relation and a reason; both are kept in ephir's store, and the trace and the canvas follow hand links like any other.
 
 The timeline (press 4) puts every dated entry in a lane by kind: rulings, briefs and inspirations as lines from when they were first seen to their last change of status, sessions as bars over the commits their logs list, and every commit as a tick. ephir reads the session logs and git's history (read-only) when the manifest names a `session-log` and a `git` source, and dates an entry that writes no date of its own by the first commit that has it. A project outside git works too: ephir notes in its store each new entry and change of status it sees from the day it first opens the project, and dates them by when their page was saved. Scroll or pinch to zoom the time, drag to pan, and hover for an entry's status changes and the commits that made them. Commits aren't on the canvas, so finding one with Ctrl/Cmd+K, or following one from the inspector, opens the timeline with it selected.
 
@@ -39,7 +39,7 @@ npm start                      # the demo project in demo/
 npm start -- path/to/project   # any project with an ephir.json
 ```
 
-Then open http://127.0.0.1:4870/. Press `?` for the keyboard. `npm run dev`
+Then open http://127.0.0.1:4870/. Press `?` for the keyboard. ephir follows the system's light or dark theme; press D, or the button at the top, to pick the other. `npm run dev`
 serves the page through Vite instead, for working on it. `npm test` runs the
 tests.
 

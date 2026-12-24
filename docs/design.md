@@ -165,13 +165,28 @@ ephir also keeps its own record, `seen.jsonl` in the store (`src/seen.ts`). Each
 On the page, each kind is a lane. A ruling, brief or inspiration is a line from when it was first seen to its last status change, with a mark at each change: filled once settled (accepted, done), hollow while open (proposed), struck through once superseded or rejected; the line between two marks takes the weight of the status it held. A session is a bar over the commits it lists, a commit a tick, anything else a dot. Rows are packed once, at the whole-range zoom, so zooming never shuffles them. The timeline shares the filter, the trace and the selection; selecting an entry rings what it links to, so a session lights its commits. A commit found in the palette, or followed from the inspector, opens the timeline with that commit selected and in view (session 8), and an entry's page offers "Show on the timeline" when it has a place there; `#/timeline?focus=<id>` does the same as a link. An entry with no date of its own is dated by its earliest change; one that has none stays off the timeline and is counted as undated. Sections, files and makers have no date of their own and stay off it.
 
 **Rules the views keep,** from the research: positions never change on load
-and hand placement will always win; colour marks only kind (one Okabe-Ito hue
-per kind, as a stripe, dot or block, always beside an icon); status is shown
-by weight, border and strike-through, not hue; links are neutral until
-selected, told apart by line style; keyboard actions are instant, interface
+and hand placement will always win; hue marks only kind, always beside an icon
+or a name where there is room for one, and how full the hue is marks what is
+lit (see "The Blocks look"); what is chosen is marked by ink, not a hue of its
+own; status is shown by weight, border and strike-through, not hue; links are
+neutral until selected, told apart by line style; keyboard actions are instant, interface
 motion 120 to 180 ms, camera moves under 400 ms and stopped by any input; and
 every command is in one registry that feeds the shortcuts, the palette
 (Ctrl/Cmd+K) and the `?` help.
+
+## The Blocks look
+
+The owner chose this look in December 2026 from four directions tried as clickable mock-ups, and it is being built in steps. Each entry is a block filled with its kind's colour, and there is one rule for how full that colour is: **a lit entry has its kind's full colour, and every other entry waits in the same hue paled.** So a board of ten thousand entries is calm until something is lit, and what is lit is found at any zoom.
+
+What lights a card is the selection (the card and its neighbours), a filter (what matches it) or a trace. A card on the trace is also outlined in ink and joined by the trace's lines. The outline always means the trace, so once ranges come the two can be shown together: filled is what changed, outlined is the trace.
+
+Colours are written once, in `web/style.css`, each as a `light-dark()` pair: a fill, a pale and a tone (the hue as text or a line) for each kind. What is drawn on a canvas asks for them by name through `web/theme.ts`. The system's light or dark is followed until the reader picks one with the button or the D key, and the choice is kept in the browser. The seven hues met on the canvas were picked by searching for ones that stay apart under protanopia, deuteranopia and tritanopia, since far out colour is all there is. `test/colours.test.ts` checks that, and that text is readable on every ground it is put on.
+
+Built so far (session 10): the colours, both themes, and lighting on the canvas. Decided and still to build, in this order:
+
+1. **Tiles and the zoomed-out view.** Fuller tiles close in, with links running behind them. Far out, names stand beside the board rather than on it, lit entries are drawn large enough to see, and three buttons jump between the project, its pages and its entries.
+2. **Date and range.** One date needle shared by the views shows the project as it stood on a day; a range shows what changed from one day to another, along with the selected entry's trace. Whenever a date is set the trace follows only entries that existed by then. A ruling is a bar for as long as it was in force, and one that supersedes it takes over its row.
+3. **The catalogue.** A reading view with an index beside the entry, where entries are stacked as tabs from an icon beside their title. The stacked tabs are kept in ephir's store with the notes, so they survive a restart.
 
 ## Extensions
 

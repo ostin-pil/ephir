@@ -2,6 +2,10 @@
 // helpers that draw kinds, statuses and links the same way everywhere.
 
 import type { Summary } from "../src/graph.ts";
+import { KIND_ORDER } from "./kinds.ts";
+import { colour } from "./theme.ts";
+
+export { KIND_ORDER };
 
 export interface ProjectInfo {
   name: string;
@@ -47,7 +51,6 @@ export const RELATIONS: Record<string, [string, string]> = {
   touches: ["Touches", "Touched by"],
 };
 export const RELATION_ORDER = ["take", "flip", "leave-alone", "supersedes", "derived-from", "made-by", "shows", "mentions", "in", "touches"];
-export const KIND_ORDER = ["inspiration", "ruling", "brief", "section", "asset", "maker", "session", "commit", "file"];
 export const KIND_LABEL: Record<string, string> = {
   inspiration: "Inspirations",
   ruling: "Rulings",
@@ -102,29 +105,10 @@ export function rank(order: string[], key: string) {
   return i < 0 ? order.length : i;
 }
 
-/**
- * One hue per kind, from the colour-blind-safe Okabe-Ito set, lightened for
- * dark mode. Used only as a stripe, a dot or a far-zoom block, always beside
- * the kind's icon (docs/research/canvas-first.md).
- */
-export const KIND_COLOUR: Record<string, [light: string, dark: string]> = {
-  inspiration: ["#cc79a7", "#e39bc4"],
-  ruling: ["#e69f00", "#f2b53a"],
-  brief: ["#0072b2", "#4fa3db"],
-  section: ["#009e73", "#3cc29a"],
-  asset: ["#d55e00", "#f0844a"],
-  session: ["#56b4e9", "#7cc8f2"],
-  maker: ["#a68f00", "#e0cf4a"],
-  commit: ["#6b7280", "#9ca3af"],
-  file: ["#8a8478", "#aaa397"],
-};
-
-export const dark = () => matchMedia("(prefers-color-scheme: dark)").matches;
-
-export function kindColour(kind: string): string {
-  const pair = KIND_COLOUR[kind] ?? KIND_COLOUR.file!;
-  return dark() ? pair[1] : pair[0];
-}
+/** A kind's colours, all from style.css: its fill when lit, the fill paled when not, and the hue as a line or text. */
+export const kindFill = (kind: string) => colour(`--k-${cssKind(kind)}`);
+export const kindPale = (kind: string) => colour(`--p-${cssKind(kind)}`);
+export const kindTone = (kind: string) => colour(`--t-${cssKind(kind)}`);
 
 const ICONS: Record<string, string> = {
   inspiration: "M7 1.5 8.4 5.6 12.5 7 8.4 8.4 7 12.5 5.6 8.4 1.5 7 5.6 5.6Z",
@@ -143,8 +127,8 @@ export function kindIconPath(kind: string): string {
   return ICONS[kind] ?? ICONS.file!;
 }
 
-/** The kind's icon as inline SVG, in the kind's colour unless told otherwise. */
-export function kindIcon(kind: string, colour = kindColour(kind)): SVGSVGElement {
+/** The kind's icon as inline SVG, in the kind's own tone, or in --icon where one is set round it. */
+export function kindIcon(kind: string): SVGSVGElement {
   const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
   svg.setAttribute("viewBox", "0 0 14 14");
   svg.setAttribute("width", "14");
@@ -154,7 +138,7 @@ export function kindIcon(kind: string, colour = kindColour(kind)): SVGSVGElement
   const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
   path.setAttribute("d", ICONS[kind] ?? ICONS.file!);
   path.setAttribute("fill", "none");
-  path.setAttribute("stroke", colour);
+  path.style.stroke = `var(--icon, var(--t-${cssKind(kind)}))`;
   path.setAttribute("stroke-width", "1.4");
   path.setAttribute("stroke-linecap", "round");
   path.setAttribute("stroke-linejoin", "round");

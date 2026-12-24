@@ -15,6 +15,7 @@ import {
 } from "three";
 import { OrbitControls } from "three/examples/jsm/controls/OrbitControls.js";
 import { GLTFLoader } from "three/examples/jsm/loaders/GLTFLoader.js";
+import { colour } from "./theme.ts";
 
 export interface Viewer {
   dispose(): void;
@@ -23,11 +24,10 @@ export interface Viewer {
 export async function mountModel(host: HTMLElement, url: string): Promise<Viewer> {
   const width = host.clientWidth || 480;
   const height = host.clientHeight || 360;
-  const dark = matchMedia("(prefers-color-scheme: dark)").matches;
   const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
 
   const scene = new Scene();
-  scene.background = new Color(dark ? 0x26252b : 0xf1efe9);
+  scene.background = new Color(colour("--bg"));
   scene.add(new HemisphereLight(0xffffff, 0x8a8478, 1.4));
   scene.add(new AmbientLight(0xffffff, 0.35));
   const sun = new DirectionalLight(0xffffff, 1.6);

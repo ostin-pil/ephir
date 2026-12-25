@@ -609,8 +609,11 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
   function fitCamera(): Camera {
     const { width, height } = viewSize();
     const b = data.bounds;
-    const gutter = Math.min(GUTTER, width * 0.2);
-    const s = clampScale(Math.min((width - gutter) / (b.w * 1.08), height / (b.h * 1.15)));
+    const at = (room: number) => clampScale(Math.min(room / (b.w * 1.08), height / (b.h * 1.15)));
+    // Room is kept only when some page would be too small at that scale for its own title.
+    const named = data.frames.some((f) => f.w * at(width) < FRAME_LABEL_AT);
+    const gutter = named ? Math.min(GUTTER, width * 0.2) : 0;
+    const s = at(width - gutter);
     return { x: b.x - (gutter + (width - gutter - b.w * s) / 2) / s, y: b.y + b.h / 2 - height / 2 / s, scale: s };
   }
 

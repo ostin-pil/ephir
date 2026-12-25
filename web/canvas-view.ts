@@ -40,6 +40,12 @@ const LARGE_AT = 96;
 /** On-screen card width from which a card can be dragged; below it, dragging in a frame moves the frame. */
 const MOVE_AT = 40;
 const FLY_MS = 320;
+/** On-screen card width below which the board is far: lit cards become marks drawn large enough to see. */
+const FAR_AT = 18;
+/** On-screen card width from which links run behind the cards rather than over them. */
+const UNDER_AT = 60;
+/** Least on-screen size of a mark far out, in pixels: a lit card, one on the trace, and the selected one. */
+const MARK = { lit: [8, 5], traced: [9, 7], chosen: [13, 11] } as const;
 const NONE: RGBA = [0, 0, 0, 0];
 
 /** How each relation is drawn, in CANVAS_RELATIONS order. */
@@ -144,6 +150,9 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
     gl.background = theme.background;
     gl.setBoxes("frames", data.frames.map((f) => ({ x: f.x, y: f.y, w: f.w, h: f.h, fill: theme.frameFill, border: NONE, stripe: NONE, radius: 16 })));
     gl.setLines("all", []);
+    // Close in, links run behind the cards; far out, over them. Both layers exist so the order holds.
+    gl.setLines("trace-under", []);
+    gl.setLines("focus-under", []);
     gl.setBoxes(
       "cards",
       c.id.map((_, i) => ({ x: c.x[i]!, y: c.y[i]!, w: c.w[i]!, h: c.h[i]!, fill: theme.pale[c.kind[i]!]!, border: NONE, stripe: NONE, radius: 8 })),
@@ -153,6 +162,7 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
     gl.setPictures("live", [], null);
     gl.setLines("trace", []);
     gl.setLines("focus", []);
+    gl.setBoxes("marks", []);
     gl.setBoxes("ring", []);
     gl.setBoxes("trace-ring", []);
     if (showAll) buildAllLinks();
@@ -196,9 +206,9 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
       // The root's ring is the heavier, so it reads as where the trace starts even when not selected.
       for (const i of t.cards) rings.push(i === t.root ? ring(c.x[i]!, c.y[i]!, c.w[i]!, c.h[i]!, 5, 12, 5) : ring(c.x[i]!, c.y[i]!, c.w[i]!, c.h[i]!, 2.5, 10, 2.5));
     }
-    gl.setLines("trace", lines);
-    gl.setBoxes("trace-ring", rings);
-    request();
+    traceLines = lines;
+    traceRings = rings;
+    placeLayers();
   }
 
   function traceBox(): { x: number; y: number; w: number; h: number } | null {
@@ -245,12 +255,74 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
     if (hov !== null && hov !== sel) for (const k of store.linksOf(hov)) lines.push(line(k, theme.hover, true));
     // Under a trace the selection only rings its card: the trace's own links are what is lit.
     if (sel !== null && !store.trace) for (const k of store.linksOf(sel)) lines.push(line(k, theme.selected, true));
-    gl.setLines("focus", lines);
+    focusLines = lines;
     // A ring round the selected card.
-    gl.setBoxes(
-      "ring",
-      sel === null ? [] : [{ x: c.x[sel]! - 4, y: c.y[sel]! - 4, w: c.w[sel]! + 8, h: c.h[sel]! + 8, fill: NONE, border: theme.selected, stripe: NONE, radius: 12, line: 4 }],
-    );
+    selRing = sel === null ? [] : [{ x: c.x[sel]! - 4, y: c.y[sel]! - 4, w: c.w[sel]! + 8, h: c.h[sel]! + 8, fill: NONE, border: theme.selected, stripe: NONE, radius: 12, line: 4 }];
+    placeLayers();
+  }
+
+  // Which distance the board is seen from decides where links and rings go.
+  let traceLines: LineInstance[] = [];
+  let focusLines: LineInstance[] = [];
+  let traceRings: BoxInstance[] = [];
+  let selRing: BoxInstance[] = [];
+  const farAt = (scale: number) => 240 * scale < FAR_AT;
+  const underAt = (scale: number) => 240 * scale >= UNDER_AT;
+  let far = farAt(camera.scale);
+  let under = underAt(camera.scale);
+
+  /** Puts the links, rings and marks in the layers the distance calls for. */
+  function placeLayers() {
+    gl.setLines(under ? "trace-under" : "trace", traceLines);
+    gl.setLines(under ? "trace" : "trace-under", []);
+    gl.setLines(under ? "focus-under" : "focus", focusLines);
+    gl.setLines(under ? "focus" : "focus-under", []);
+    // Far out a ring would cover the colour it marks: the marks carry the trace and the selection there.
+    gl.setBoxes("trace-ring", far ? [] : traceRings);
+    gl.setBoxes("ring", far ? [] : selRing);
+    request();
+  }
+
+  /** Called as the camera moves: crossing a distance moves the layers. */
+  function checkDistance() {
+    const f = farAt(camera.scale);
+    const u = underAt(camera.scale);
+    if (f === far && u === under) return;
+    const marksChange = f !== far;
+    far = f;
+    under = u;
+    placeLayers();
+    if (marksChange) buildMarks();
+  }
+
+  /**
+   * Far out, every lit card is drawn again as a mark no smaller than MARK, so
+   * a lit entry is found however far out. One on the trace stands on a halo of
+   * the frame's colour with an ink ring outside it, so the ring never covers
+   * the colour; the selected one is the largest.
+   */
+  function buildMarks() {
+    if (!far) return gl.setBoxes("marks", []);
+    const lit = lighting();
+    const fill = cardFill(lit);
+    const traced = store.trace?.cards ?? new Set<number>();
+    const sel = store.selected;
+    const plain: BoxInstance[] = [];
+    const rung: BoxInstance[] = [];
+    const box = (i: number, [minW, minH]: readonly [number, number], f: RGBA, border: RGBA, pad = 0, line = 1): BoxInstance =>
+      ({ x: c.x[i]!, y: c.y[i]!, w: c.w[i]!, h: c.h[i]!, fill: f, border, stripe: NONE, radius: 2, line, minW, minH, pad });
+    const ringed = (i: number) => {
+      const size = i === sel ? MARK.chosen : MARK.traced;
+      const line = i === sel ? 2.6 : 1.6;
+      rung.push(box(i, size, theme.frameFill, NONE, 2.6), box(i, size, fill(i), NONE), box(i, size, NONE, theme.selected, line, line));
+    };
+    for (let i = 0; i < n; i++) {
+      if (i === sel || traced.has(i)) continue;
+      if (lit(i)) plain.push(box(i, MARK.lit, fill(i), NONE));
+    }
+    for (const i of traced) if (i !== sel) ringed(i);
+    if (sel !== null) ringed(sel);
+    gl.setBoxes("marks", [...plain, ...rung]);
     request();
   }
 
@@ -271,14 +343,19 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
   const cardAlpha = (i: number) => (store.filtering() && !store.matches(i) ? 0.45 : 1);
 
   function cardFill(lit: (i: number) => boolean): (i: number) => RGBA {
+    // A faded card is mixed with the frame it sits on rather than made see-through,
+    // so the links running behind the cards stay behind it.
+    const [fr, fg, fb] = theme.frameFill;
     return (i) => {
       const [r, g, b] = (lit(i) ? theme.fill : theme.pale)[c.kind[i]!]!;
-      return [r, g, b, cardAlpha(i)];
+      const a = cardAlpha(i);
+      return [fr + (r - fr) * a, fg + (g - fg) * a, fb + (b - fb) * a, 1];
     };
   }
 
   function applyFade() {
     gl.fillBoxes("cards", cardFill(lighting()));
+    buildMarks();
     buildPictures();
     request();
     scheduleOverlay(0);
@@ -311,6 +388,7 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
     frameRequested = true;
     requestAnimationFrame(() => {
       frameRequested = false;
+      checkDistance();
       gl.draw(camera);
       followOverlay();
       zoomLabel.textContent = `${Math.round(camera.scale * 100)}%`;
@@ -625,6 +703,7 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
 
   function moved() {
     buildPictures();
+    buildMarks();
     if (store.trace) updateTrace();
     updateFocus();
     request();

@@ -27,6 +27,11 @@ export interface BoxInstance {
   radius: number;
   /** Border width in screen pixels, 1 unless given; thinned on a box too small to carry it. */
   line?: number;
+  /** The least size the box is drawn at on screen, in pixels, about its centre: how a lit card stays visible far out. */
+  minW?: number;
+  minH?: number;
+  /** Screen pixels added on every side after the least size: a halo behind a mark, or a ring outside it. */
+  pad?: number;
 }
 
 export interface LineInstance {
@@ -63,18 +68,20 @@ layout(location=2) in vec4 fill;
 layout(location=3) in vec4 border;
 layout(location=4) in vec4 stripe;
 layout(location=5) in vec2 shape;   // radius, border width
+layout(location=6) in vec3 grow;    // least width and height on screen, then a pad on every side, in px
 uniform vec3 cam;   // x, y, scale
 uniform vec2 view;  // css pixels
 out vec2 vPx;       // fragment position from the box centre, in screen px
 out vec2 vHalf;     // half size in screen px
 out vec4 vFill; out vec4 vBorder; out vec4 vStripe; out float vRadius; out float vLine;
 void main() {
-  vec2 world = rect.xy + corner * rect.zw;
-  vec2 screen = (world - cam.xy) * cam.z;
+  vec2 size = max(rect.zw * cam.z, grow.xy) + 2.0 * grow.z;
+  vec2 centre = (rect.xy + rect.zw * 0.5 - cam.xy) * cam.z;
+  vec2 screen = centre + (corner - 0.5) * size;
   gl_Position = vec4(screen / view * 2.0 - 1.0, 0.0, 1.0);
   gl_Position.y = -gl_Position.y;
-  vHalf = rect.zw * cam.z * 0.5;
-  vPx = (corner - 0.5) * rect.zw * cam.z;
+  vHalf = size * 0.5;
+  vPx = (corner - 0.5) * size;
   vFill = fill; vBorder = border; vStripe = stripe; vRadius = shape.x;
   vLine = min(shape.y, max(1.0, min(vHalf.x, vHalf.y) * 0.35));
 }`;
@@ -263,7 +270,7 @@ interface Batch {
 }
 
 /** Floats per instance. */
-const BOX_STRIDE = 4 + 4 + 4 + 4 + 2;
+const BOX_STRIDE = 4 + 4 + 4 + 4 + 2 + 3;
 const LINE_STRIDE = 4 + 4 + 2;
 const PICTURE_STRIDE = 4 + 4 + 1;
 
@@ -327,9 +334,9 @@ export class GLRenderer {
   setBoxes(name: string, boxes: BoxInstance[]) {
     const data = new Float32Array(boxes.length * BOX_STRIDE);
     boxes.forEach((b, i) => {
-      data.set([b.x, b.y, b.w, b.h, ...b.fill, ...b.border, ...b.stripe, b.radius, b.line ?? 1], i * BOX_STRIDE);
+      data.set([b.x, b.y, b.w, b.h, ...b.fill, ...b.border, ...b.stripe, b.radius, b.line ?? 1, b.minW ?? 0, b.minH ?? 0, b.pad ?? 0], i * BOX_STRIDE);
     });
-    this.setLayer(name, "box", this.makeBatch(BOX_STRIDE, [[1, 4], [2, 4], [3, 4], [4, 4], [5, 2]], data));
+    this.setLayer(name, "box", this.makeBatch(BOX_STRIDE, [[1, 4], [2, 4], [3, 4], [4, 4], [5, 2], [6, 3]], data));
   }
 
   setLines(name: string, lines: LineInstance[]) {

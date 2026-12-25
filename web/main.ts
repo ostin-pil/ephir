@@ -258,6 +258,8 @@ register(
   { id: "view-pictures", label: "Pictures", keys: ["3"], run: () => (location.hash = "#/pictures") },
   { id: "view-timeline", label: "Timeline", keys: ["4"], run: () => (location.hash = "#/timeline") },
   { id: "fit", label: "Fit the whole board", keys: ["0"], run: () => canvas.fit(), when: () => onWorkspace() && current === "canvas" },
+  { id: "distance-pages", label: "Show the pages, about the selection", keys: [], run: () => canvas.goTo("pages"), when: () => onWorkspace() && current === "canvas" },
+  { id: "distance-entries", label: "Show the entries close enough to read, about the selection", keys: [], run: () => canvas.goTo("entries"), when: () => onWorkspace() && current === "canvas" },
   { id: "fit-timeline", label: "Fit the whole timeline", keys: ["0"], run: () => timeline?.fit(), when: () => onWorkspace() && current === "timeline" },
   { id: "zoom-in", label: "Zoom in", keys: ["+", "="], run: () => (current === "timeline" ? timeline?.zoomBy(1.4) : canvas.zoomBy(1.4)), when: () => onWorkspace() && (current === "canvas" || current === "timeline") },
   { id: "zoom-out", label: "Zoom out", keys: ["-"], run: () => (current === "timeline" ? timeline?.zoomBy(1 / 1.4) : canvas.zoomBy(1 / 1.4)), when: () => onWorkspace() && (current === "canvas" || current === "timeline") },

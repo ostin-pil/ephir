@@ -227,6 +227,22 @@ kbd { padding: 0 5px; border: 1px solid var(--line); border-bottom-width: 2px; b
 .frame-count { font-weight: 500; color: var(--muted); font-size: 12px; }
 .canvas-toolbar { position: absolute; left: 50%; bottom: 14px; transform: translateX(-50%); display: flex; gap: 4px; padding: 4px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); }
 .canvas-toolbar .tool { border-color: transparent; }
+/* Far out, a folder of many pages is named once, beside the board. */
+.place-label {
+  pointer-events: auto;
+  display: flex; align-items: baseline; gap: 6px;
+  padding: 2px 6px;
+  border: 0; border-radius: 6px;
+  background: none;
+  color: var(--ink);
+  font: inherit; font-size: 14px; font-weight: 650;
+  white-space: nowrap;
+  text-shadow: 0 0 3px var(--bg), 0 0 3px var(--bg), 0 0 6px var(--bg);
+  cursor: pointer;
+}
+.place-label:hover { background: color-mix(in srgb, var(--accent) 12%, var(--bg)); text-shadow: none; }
+.place-label.none-lit { color: var(--muted); font-weight: 550; }
+.distances { display: flex; gap: 2px; padding-right: 4px; margin-right: 2px; border-right: 1px solid var(--line); }
 .zoom-level { min-width: 58px; font-variant-numeric: tabular-nums; }
 
 /* Inspector */

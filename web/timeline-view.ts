@@ -224,6 +224,9 @@ export function createTimelineView(data: CanvasData, opts: { onSelect: (id: stri
     if (pending && loaded) reveal(pending);
   }
 
+  // Text is cut to fit by measuring it, so paint again once the bundled face has loaded.
+  void document.fonts?.ready.then(() => draw());
+
   function draw() {
     if (frame) return;
     frame = requestAnimationFrame(() => {
@@ -283,7 +286,7 @@ export function createTimelineView(data: CanvasData, opts: { onSelect: (id: stri
     ctx.beginPath();
     ctx.rect(LABEL_W, AXIS_H, width - LABEL_W, height - AXIS_H);
     ctx.clip();
-    ctx.font = "12px Inter, 'Segoe UI Variable Text', system-ui, sans-serif";
+    ctx.font = "12px 'Bricolage Grotesque Variable', Inter, 'Segoe UI Variable Text', system-ui, sans-serif";
     ctx.textBaseline = "middle";
     const left = tAt(LABEL_W - 400);
     const right = tAt(width);
@@ -323,7 +326,7 @@ export function createTimelineView(data: CanvasData, opts: { onSelect: (id: stri
     ctx.fillRect(0, 0, width, AXIS_H);
     ctx.fillStyle = line;
     ctx.fillRect(0, AXIS_H - 1, width, 1);
-    ctx.font = "12px Inter, 'Segoe UI Variable Text', system-ui, sans-serif";
+    ctx.font = "12px 'Bricolage Grotesque Variable', Inter, 'Segoe UI Variable Text', system-ui, sans-serif";
     ctx.textBaseline = "middle";
     for (const t of ticks) {
       const tx = x(t.t);
@@ -355,11 +358,11 @@ export function createTimelineView(data: CanvasData, opts: { onSelect: (id: stri
       ctx.stroke(new Path2D(kindIconPath(lane.kind)));
       ctx.restore();
       ctx.fillStyle = ink;
-      ctx.font = "600 12.5px Inter, 'Segoe UI Variable Text', system-ui, sans-serif";
+      ctx.font = "600 12.5px 'Bricolage Grotesque Variable', Inter, 'Segoe UI Variable Text', system-ui, sans-serif";
       const name = KIND_LABEL[lane.kind] ?? lane.kind;
       ctx.fillText(name, 34, cy);
       ctx.fillStyle = muted;
-      ctx.font = "12px Inter, 'Segoe UI Variable Text', system-ui, sans-serif";
+      ctx.font = "12px 'Bricolage Grotesque Variable', Inter, 'Segoe UI Variable Text', system-ui, sans-serif";
       ctx.fillText(lane.count.toLocaleString(), 34 + ctx.measureText(name).width + 8 + 2, cy);
     }
   }

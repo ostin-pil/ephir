@@ -30,7 +30,7 @@ import { colour, onTheme } from "./theme.ts";
 
 /** On-screen card width at which titles, then full cards, appear. */
 const TITLE_AT = 56;
-const FULL_AT = 210;
+const FULL_AT = 150;
 /** The most DOM cards the overlay will hold before it stops adding titles. */
 const OVERLAY_BUDGET = 1400;
 const SETTLE_MS = 110;
@@ -453,6 +453,8 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
     overlayCamera = { ...camera };
     isLit = lighting();
     overlay.style.transform = "";
+    // A tile's words are sized with the board, so a card reads as one object at any distance.
+    overlay.style.setProperty("--z", String(camera.scale));
     const { width, height } = viewSize();
     const s = camera.scale;
     const x0 = camera.x, y0 = camera.y, x1 = x0 + width / s, y1 = y0 + height / s;
@@ -534,18 +536,26 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
     );
   }
 
+  /**
+   * A full tile: its kind's icon, ID and status along the top, and its title
+   * large at the foot. One with a picture shows it inset, at full resolution
+   * over its thumbnail, with the title on the band of colour below.
+   */
   function fullCard(i: number): HTMLElement {
     const kind = data.kinds[c.kind[i]!]!;
     const thumb = c.thumb[i];
     const id = c.id[i]!;
     const showId = !id.includes("#") && !id.includes("/") && id !== c.title[i];
-    // Close in, a picture is shown at full resolution over its thumbnail.
+    const status = statusPill(c.status[i] ?? undefined);
+    if (media.has(i)) {
+      return h("div", { class: `ocard ocard-full${cardClass(i)}`, style: boxStyle(i), "data-i": String(i) },
+        thumb ? h("img", { src: mediaUrl(thumb), alt: "", loading: "lazy", decoding: "async" }) : null,
+        h("div", { class: "oband" }, h("span", { class: "otitle" }, c.title[i]!), status),
+      );
+    }
     return h("div", { class: `ocard ocard-full${cardClass(i)}`, style: boxStyle(i), "data-i": String(i) },
-      thumb ? h("img", { src: mediaUrl(thumb), alt: "", loading: "lazy", decoding: "async" }) : null,
-      h("div", { class: "obody" },
-        h("div", { class: "ometa" }, kindIcon(kind), showId ? h("code", {}, id) : null, statusPill(c.status[i] ?? undefined)),
-        h("div", { class: "otitle" }, c.title[i]!),
-      ),
+      h("div", { class: "ometa" }, kindIcon(kind), showId ? h("code", {}, id) : null, status),
+      h("div", { class: "otitle" }, c.title[i]!),
     );
   }
 

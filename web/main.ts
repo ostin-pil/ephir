@@ -17,6 +17,7 @@ import { store } from "./state.ts";
 import { type TableView, createTableView } from "./table-view.ts";
 import { onTheme, setTheme, theme, themeChosen } from "./theme.ts";
 import { type TimelineView, createTimelineView } from "./timeline-view.ts";
+import "@fontsource-variable/bricolage-grotesque/opsz.css";
 import "./style.css";
 
 type ViewName = "canvas" | "table" | "pictures" | "timeline";

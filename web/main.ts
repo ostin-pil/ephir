@@ -15,6 +15,7 @@ import { closePalette, openPalette } from "./palette.ts";
 import { KIND_ORDER, getJson, h, kindIcon, loadSite, rank, site } from "./site.ts";
 import { store } from "./state.ts";
 import { type TableView, createTableView } from "./table-view.ts";
+import { onTheme, setTheme, theme, themeChosen } from "./theme.ts";
 import { type TimelineView, createTimelineView } from "./timeline-view.ts";
 import "./style.css";
 
@@ -231,6 +232,21 @@ async function route() {
   if (focus || traced) history.replaceState(null, "", `#/${name}`);
 }
 
+// Light and dark: the button names what a press would give.
+
+const themeButton = document.getElementById("theme")!;
+function switchTheme() {
+  setTheme(theme() === "dark" ? "light" : "dark");
+}
+function nameTheme() {
+  const next = theme() === "dark" ? "Light" : "Dark";
+  themeButton.textContent = next;
+  themeButton.title = `Switch to ${next.toLowerCase()} (D)`;
+}
+themeButton.addEventListener("click", switchTheme);
+onTheme(nameTheme);
+nameTheme();
+
 // Commands.
 
 const onWorkspace = () => !workspace.hidden;
@@ -264,6 +280,8 @@ register(
   },
   { id: "open", label: "Open the selected entry's page", keys: ["enter"], run: () => openId(data.cards.id[store.selected!]!), when: () => onWorkspace() && store.selected !== null },
   { id: "filter", label: "Filter by title or ID", keys: ["mod+f"], run: () => filterInput.focus(), when: onWorkspace },
+  { id: "theme", label: "Switch between light and dark", keys: ["d"], run: switchTheme },
+  { id: "theme-system", label: "Follow the system's light or dark", keys: [], run: () => setTheme(null), when: themeChosen },
   { id: "undo", label: "Undo the last move", keys: ["mod+z"], run: () => canvas.undo(), when: () => onWorkspace() && current === "canvas" },
   { id: "redo", label: "Redo the move undone", keys: ["mod+shift+z", "mod+y"], run: () => canvas.redo(), when: () => onWorkspace() && current === "canvas" },
   {

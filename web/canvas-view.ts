@@ -6,8 +6,10 @@
 // readable. Pictures and model stills are drawn by WebGL too (web/media.ts),
 // and the model under the pointer turns. While the camera moves the overlay
 // only follows by one CSS transform; it is rebuilt when the camera settles. Links are drawn for the
-// selected or hovered card only, unless all are asked for. A trace lights its
-// own links and fades everything off it, until it is cleared.
+// selected or hovered card only, unless all are asked for. A lit card is filled
+// with its kind's full colour and the rest wait in the same hue paled: the
+// selection lights its neighbours, a filter what matches it, and a trace every
+// card on it, which it also outlines and joins, until it is cleared.
 //
 // Cards and frames can be dragged. A card moves when it is big enough to grab;
 // a frame by its title, or anywhere in it once its cards are specks; empty
@@ -21,8 +23,9 @@ import { type BoxInstance, type Camera, GLRenderer, type LineInstance, type RGBA
 import { CanvasMedia, type MediaStats } from "./media.ts";
 import { HEADER, type HandChange, frameBox } from "../src/placement.ts";
 import type { Placed } from "../src/server/app.ts";
-import { dark, h, kindColour, kindIcon, mediaUrl, site, statusPill } from "./site.ts";
+import { cssKind, h, kindFill, kindIcon, kindPale, mediaUrl, site, statusPill } from "./site.ts";
 import { store } from "./state.ts";
+import { colour, onTheme } from "./theme.ts";
 
 /** On-screen card width at which titles, then full cards, appear. */
 const TITLE_AT = 56;
@@ -37,6 +40,7 @@ const LARGE_AT = 96;
 /** On-screen card width from which a card can be dragged; below it, dragging in a frame moves the frame. */
 const MOVE_AT = 40;
 const FLY_MS = 320;
+const NONE: RGBA = [0, 0, 0, 0];
 
 /** How each relation is drawn, in CANVAS_RELATIONS order. */
 const LINK_STYLE: { style: number; width: number; alpha: number }[] = [
@@ -125,26 +129,24 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
   // Colours follow the theme.
   let theme = palette();
   function palette() {
-    const d = dark();
     return {
-      background: rgba(d ? "#17161a" : "#f5f4f0"),
-      frameFill: rgba(d ? "#1c1b20" : "#ecebe6"),
-      frameBorder: rgba(d ? "#2a2930" : "#dedbd2"),
-      card: rgba(d ? "#2e2d35" : "#ffffff"),
-      cardBorder: rgba(d ? "#403e48" : "#e1ded6"),
-      selected: rgba(d ? "#a597ff" : "#5b4bc4"),
-      hover: rgba(d ? "#8c8794" : "#8a8478"),
-      faint: rgba(d ? "#77727f" : "#8a8478", d ? 0.14 : 0.12),
+      background: rgba(colour("--bg")),
+      frameFill: rgba(colour("--frame")),
+      selected: rgba(colour("--accent")),
+      hover: rgba(colour("--muted")),
+      faint: rgba(colour("--muted"), 0.13),
+      fill: data.kinds.map((k) => rgba(kindFill(k))),
+      pale: data.kinds.map((k) => rgba(kindPale(k))),
     };
   }
 
   function buildBoxes() {
     gl.background = theme.background;
-    gl.setBoxes("frames", data.frames.map((f) => ({ x: f.x, y: f.y, w: f.w, h: f.h, fill: theme.frameFill, border: theme.frameBorder, stripe: [0, 0, 0, 0], radius: 12 })));
+    gl.setBoxes("frames", data.frames.map((f) => ({ x: f.x, y: f.y, w: f.w, h: f.h, fill: theme.frameFill, border: NONE, stripe: NONE, radius: 16 })));
     gl.setLines("all", []);
     gl.setBoxes(
       "cards",
-      c.id.map((_, i) => ({ x: c.x[i]!, y: c.y[i]!, w: c.w[i]!, h: c.h[i]!, fill: theme.card, border: theme.cardBorder, stripe: rgba(kindColour(data.kinds[c.kind[i]!]!)), radius: 8 })),
+      c.id.map((_, i) => ({ x: c.x[i]!, y: c.y[i]!, w: c.w[i]!, h: c.h[i]!, fill: theme.pale[c.kind[i]!]!, border: NONE, stripe: NONE, radius: 8 })),
     );
     gl.setPictures("pictures", [], media.small.arrays);
     gl.setPictures("pictures-near", [], media.large.arrays);
@@ -167,7 +169,7 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
     return f === undefined ? null : -(f + 1);
   }
 
-  /** The trace's links in the accent, styled by relation, with rings round its root and its frames. */
+  /** The trace's links in ink, styled by relation, with a ring round every card and frame on it. */
   function updateTrace() {
     const t = store.trace;
     const lines: LineInstance[] = [];
@@ -183,17 +185,16 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
         const s = LINK_STYLE[r] ?? LINK_STYLE[7]!;
         lines.push({ ax, ay, bx, by, colour: [theme.selected[0], theme.selected[1], theme.selected[2], s.alpha], style: s.style, width: s.width + 0.5 });
       }
-      const ring = (x: number, y: number, w: number, h: number, pad: number, radius: number, alpha: number): BoxInstance =>
-        ({ x: x - pad, y: y - pad, w: w + pad * 2, h: h + pad * 2, fill: [0, 0, 0, 0], border: [theme.selected[0], theme.selected[1], theme.selected[2], alpha], stripe: [0, 0, 0, 0], radius });
+      const ring = (x: number, y: number, w: number, h: number, pad: number, radius: number, line: number): BoxInstance =>
+        ({ x: x - pad, y: y - pad, w: w + pad * 2, h: h + pad * 2, fill: NONE, border: theme.selected, stripe: NONE, radius, line });
       for (const node of [t.data.root, ...t.data.back, ...t.data.forward]) {
         const f = store.index(node.id) === null ? frameByEntry.get(node.id) : undefined;
         if (f === undefined) continue;
         const fr = data.frames[f]!;
-        rings.push(ring(fr.x, fr.y, fr.w, fr.h, 3, 14, 0.7));
+        rings.push(ring(fr.x, fr.y, fr.w, fr.h, 3, 18, 2.5));
       }
-      // The root carries two rings, so it reads as where the trace starts even when not selected.
-      const root = t.root;
-      if (root !== null) for (const pad of [8, 11]) rings.push(ring(c.x[root]!, c.y[root]!, c.w[root]!, c.h[root]!, pad, 8 + pad, 0.9));
+      // The root's ring is the heavier, so it reads as where the trace starts even when not selected.
+      for (const i of t.cards) rings.push(i === t.root ? ring(c.x[i]!, c.y[i]!, c.w[i]!, c.h[i]!, 5, 12, 5) : ring(c.x[i]!, c.y[i]!, c.w[i]!, c.h[i]!, 2.5, 10, 2.5));
     }
     gl.setLines("trace", lines);
     gl.setBoxes("trace-ring", rings);
@@ -236,7 +237,7 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
     gl.setLines("all", lines);
   }
 
-  /** Links of the selected card in the accent, styled by relation; the hovered card's in grey. */
+  /** Links of the selected card in ink, styled by relation; the hovered card's in grey. */
   function updateFocus() {
     const lines: LineInstance[] = [];
     const sel = store.selected;
@@ -248,33 +249,46 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
     // A ring round the selected card.
     gl.setBoxes(
       "ring",
-      sel === null ? [] : [{ x: c.x[sel]! - 4, y: c.y[sel]! - 4, w: c.w[sel]! + 8, h: c.h[sel]! + 8, fill: [0, 0, 0, 0], border: theme.selected, stripe: [0, 0, 0, 0], radius: 11 }],
+      sel === null ? [] : [{ x: c.x[sel]! - 4, y: c.y[sel]! - 4, w: c.w[sel]! + 8, h: c.h[sel]! + 8, fill: NONE, border: theme.selected, stripe: NONE, radius: 12, line: 4 }],
     );
     request();
   }
 
-  /** Showcase: what is not selected, not a neighbour or not matching the filter fades rather than hides. */
-  function cardAlpha(): (i: number) => number {
+  /**
+   * Which cards are lit: what the filter or the trace matches, and of that the
+   * selected card and its neighbours. Under a trace the selection lights
+   * nothing of its own. With neither, no card is lit.
+   */
+  function lighting(): (i: number) => boolean {
     const sel = store.selected;
-    const near = sel === null || store.trace ? null : store.neighbours(sel);
+    const around = sel === null || store.trace ? null : store.neighbours(sel);
     const filtering = store.filtering();
+    if (!around && !filtering) return () => false;
+    return (i) => (!filtering || store.matches(i)) && (!around || i === sel || around.has(i));
+  }
+
+  /** What the filter leaves out fades as well as paling, but never hides. */
+  const cardAlpha = (i: number) => (store.filtering() && !store.matches(i) ? 0.45 : 1);
+
+  function cardFill(lit: (i: number) => boolean): (i: number) => RGBA {
     return (i) => {
-      let a = 1;
-      if (filtering && !store.matches(i)) a = 0.12;
-      if (near && i !== sel && !near.has(i)) a = Math.min(a, 0.22);
-      return a;
+      const [r, g, b] = (lit(i) ? theme.fill : theme.pale)[c.kind[i]!]!;
+      return [r, g, b, cardAlpha(i)];
     };
   }
 
   function applyFade() {
-    gl.setBoxAlpha("cards", cardAlpha());
+    gl.fillBoxes("cards", cardFill(lighting()));
     buildPictures();
     request();
     scheduleOverlay(0);
   }
 
   function buildPictures() {
-    const alpha = cardAlpha();
+    // Beside a lit card, a picture that is not lit steps back.
+    const lit = lighting();
+    const some = store.filtering() || (store.selected !== null && !store.trace);
+    const alpha = (i: number) => (some && !lit(i) ? 0.6 : 1) * cardAlpha(i);
     const { small, large } = media.instances(alpha);
     gl.setPictures("pictures", small, media.small.arrays);
     gl.setPictures("pictures-near", large, media.large.arrays);
@@ -286,7 +300,7 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
   function updateLive() {
     const hov = store.hovered;
     const big = hov !== null && c.w[hov]! * camera.scale >= LIVE_AT;
-    media.setLive(big ? hov : null, dark() ? "#2e2d35" : "#ffffff");
+    media.setLive(big ? hov : null, hov === null ? "" : (lighting()(hov) ? kindFill : kindPale)(data.kinds[c.kind[hov]!]!));
   }
 
   // Drawing.
@@ -333,7 +347,7 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
     // Not under a card or frame being dragged: the move shifts the nodes it holds.
     if (drag?.moved && drag.mode !== "pan") return scheduleOverlay(SETTLE_MS);
     overlayCamera = { ...camera };
-    near = store.selected === null || store.trace ? null : store.neighbours(store.selected);
+    isLit = lighting();
     overlay.style.transform = "";
     const { width, height } = viewSize();
     const s = camera.scale;
@@ -375,18 +389,15 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
     return `transform: translate(${sx}px, ${sy}px); width: ${c.w[i]! * camera.scale}px; height: ${c.h[i]! * camera.scale}px`;
   }
 
-  /** The selection's neighbours, worked out once per overlay build. */
-  let near: Set<number> | null = null;
-  function dimClass(i: number) {
-    const sel = store.selected;
-    if (store.filtering() && !store.matches(i)) return " dim";
-    if (near && i !== sel && !near.has(i)) return " dim";
-    return "";
+  /** Which cards are lit, worked out once per overlay build. */
+  let isLit: (i: number) => boolean = () => false;
+  function cardClass(i: number) {
+    return ` k-${cssKind(data.kinds[c.kind[i]!]!)}${media.has(i) ? " ocard-media" : ""}${isLit(i) ? " lit" : ""}${store.filtering() && !store.matches(i) ? " dim" : ""}`;
   }
 
   /** A title card leaves its picture to WebGL; only its title is DOM. */
   function titleCard(i: number): HTMLElement {
-    return h("div", { class: `ocard ocard-title${media.has(i) ? " ocard-media" : ""}${dimClass(i)}`, style: boxStyle(i), "data-i": String(i) },
+    return h("div", { class: `ocard ocard-title${cardClass(i)}`, style: boxStyle(i), "data-i": String(i) },
       h("span", { class: "otitle" }, c.title[i]!),
     );
   }
@@ -397,7 +408,7 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
     const id = c.id[i]!;
     const showId = !id.includes("#") && !id.includes("/") && id !== c.title[i];
     // Close in, a picture is shown at full resolution over its thumbnail.
-    return h("div", { class: `ocard ocard-full${media.has(i) ? " ocard-media" : ""}${dimClass(i)}`, style: boxStyle(i), "data-i": String(i) },
+    return h("div", { class: `ocard ocard-full${cardClass(i)}`, style: boxStyle(i), "data-i": String(i) },
       thumb ? h("img", { src: mediaUrl(thumb), alt: "", loading: "lazy", decoding: "async" }) : null,
       h("div", { class: "obody" },
         h("div", { class: "ometa" }, kindIcon(kind), showId ? h("code", {}, id) : null, statusPill(c.status[i] ?? undefined)),
@@ -778,7 +789,7 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
     updateTrace();
     updateFocus();
   });
-  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", () => {
+  onTheme(() => {
     theme = palette();
     buildBoxes();
   });

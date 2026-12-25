@@ -11,8 +11,9 @@ import type { CanvasData } from "../src/canvas.ts";
 import type { EntryPage } from "../src/graph.ts";
 import type { StatusChange } from "../src/history.ts";
 import { type TimelineData, type TimelineItem, instant } from "../src/timeline.ts";
-import { KIND_LABEL, getJson, h, kindColour, kindIcon, kindIconPath } from "./site.ts";
+import { KIND_LABEL, getJson, h, kindIcon, kindIconPath, kindTone } from "./site.ts";
 import { store } from "./state.ts";
+import { colour as css, onTheme } from "./theme.ts";
 
 const LABEL_W = 168;
 const AXIS_H = 34;
@@ -233,7 +234,6 @@ export function createTimelineView(data: CanvasData, opts: { onSelect: (id: stri
 
   // Painting.
 
-  const css = (name: string) => getComputedStyle(element).getPropertyValue(name).trim();
   const matches = (p: Placed) => {
     if (p.card !== null) return store.matches(p.card);
     if (store.trace || store.filter.kinds.size) return false;
@@ -290,7 +290,7 @@ export function createTimelineView(data: CanvasData, opts: { onSelect: (id: stri
     for (const lane of lanes) {
       const laneY = AXIS_H + lane.top - view.y;
       if (laneY > height || laneY + lane.height < AXIS_H) continue;
-      const colour = kindColour(lane.kind);
+      const colour = kindTone(lane.kind);
       for (const row of lane.rows) {
         for (let n = 0; n < row.length; n++) {
           const p = row[n]!;
@@ -348,7 +348,7 @@ export function createTimelineView(data: CanvasData, opts: { onSelect: (id: stri
       const cy = Math.max(AXIS_H + 14, y + LANE_PAD + ROW_H / 2);
       ctx.save();
       ctx.translate(14, cy - 7);
-      ctx.strokeStyle = kindColour(lane.kind);
+      ctx.strokeStyle = kindTone(lane.kind);
       ctx.lineWidth = 1.4;
       ctx.lineCap = "round";
       ctx.lineJoin = "round";
@@ -662,7 +662,7 @@ export function createTimelineView(data: CanvasData, opts: { onSelect: (id: stri
   store.on("filter", draw);
   store.on("trace", draw);
   new ResizeObserver(() => resized()).observe(plot);
-  matchMedia("(prefers-color-scheme: dark)").addEventListener("change", draw);
+  onTheme(draw);
 
   function reveal(id: string) {
     if (!loaded || width === 0) {

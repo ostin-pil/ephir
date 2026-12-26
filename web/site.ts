@@ -13,6 +13,9 @@ export interface ProjectInfo {
   idPatterns: string[];
   /** Carried by every write, so only this page can write. */
   token: string;
+  /** This run of the server, and how many of its rebuilds changed what the page shows (live.ts). */
+  run: string;
+  version: number;
 }
 
 /** What every view reads: loaded once, then shared. */

@@ -17,6 +17,9 @@ interface Result {
 
 let open: HTMLElement | null = null;
 
+/** Whether the palette is open: a rebuild leaves the page under it alone. */
+export const paletteOpen = () => open !== null;
+
 export function closePalette(): boolean {
   if (!open) return false;
   open.remove();

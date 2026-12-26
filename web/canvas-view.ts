@@ -66,6 +66,19 @@ export interface CanvasView {
   resized(): void;
   /** The current camera and view size, for debugging and tests. */
   state(): { camera: Camera; width: number; height: number };
+  /** Puts the camera where it was, as `state` gave it, after the page was loaded again. */
+  look(camera: Camera): void;
+  /**
+   * Takes a rebuild that left the same cards and frames on the board: new
+   * titles, statuses, places and frame titles. The page checks that first
+   * (`sameBoard` in board.ts); the links come through the store. `moves` is
+   * what `moves()` said before `fresh` was asked for. False, changing
+   * nothing, while a card or frame is being dragged or a move is being kept,
+   * or when one was made since: `fresh` may not have it, so ask again.
+   */
+  update(fresh: CanvasData, moves: number): boolean;
+  /** Counts the moves sent to the server, so a payload asked for before one is known to be stale. */
+  moves(): number;
   /** What the media layer holds and how long it took, for debugging and benches. */
   media(): MediaStats;
   /** Undoes or redoes the last placement; false when there is none. */
@@ -694,6 +707,8 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
 
   /** Sends changes to the server and draws what it answers: the frames as they now lay out. */
   async function send(changes: HandChange[]) {
+    moves++;
+    keeping++;
     try {
       const res = await fetch("/api/place", {
         method: "POST",
@@ -706,8 +721,13 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
       // The board is no longer what the server keeps: show the server's.
       console.warn(`ephir: a move was not kept: ${(err as Error).message}`);
       applyAll((await (await fetch("/api/canvas")).json()) as CanvasData);
+    } finally {
+      keeping--;
     }
   }
+  /** Moves sent, and those not yet answered. */
+  let moves = 0;
+  let keeping = 0;
 
   /** Draws a whole canvas payload over this one: every frame and card where it now is. */
   function applyAll(fresh: CanvasData) {
@@ -825,6 +845,20 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
       if (box) flyCamera(cameraFor({ x: box.x - 40, y: box.y - 40, w: box.w + 80, h: box.h + 80 }, 0, 0.9));
     },
     state: () => ({ camera: { ...camera }, ...viewSize() }),
+    look(next) {
+      if ([next.x, next.y, next.scale].every(Number.isFinite) && next.scale > 0) setCamera({ ...next, scale: clampScale(next.scale) });
+    },
+    moves: () => moves,
+    update(fresh, since) {
+      if ((drag && drag.mode !== "pan") || keeping > 0 || since !== moves) return false;
+      for (let i = 0; i < n; i++) {
+        c.title[i] = fresh.cards.title[i]!;
+        c.status[i] = fresh.cards.status[i]!;
+      }
+      fresh.frames.forEach((f, k) => Object.assign(data.frames[k]!, { title: f.title, members: f.members, entry: f.entry }));
+      applyAll(fresh);
+      return true;
+    },
     media: () => media.report(),
     undo() {
       const step = undoStack.pop();

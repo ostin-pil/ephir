@@ -5,7 +5,7 @@
 import type { CanvasData } from "../src/canvas.ts";
 import type { Trace } from "../src/trace.ts";
 
-export type Change = "selection" | "filter" | "hover" | "trace";
+export type Change = "selection" | "filter" | "hover" | "trace" | "data";
 
 /** A trace as the views hold it: the server's answer, with its cards found on the board. */
 export interface ActiveTrace {
@@ -36,6 +36,17 @@ class Store {
     this.cardById = new Map(data.cards.id.map((id, i) => [id, i]));
     this.haystack = data.cards.id.map((id, i) => `${data.cards.title[i]!} ${id}`.toLowerCase());
     this.setLinks(data.links);
+  }
+
+  /**
+   * The board's titles, statuses or links changed in place after a rebuild:
+   * the filter is matched again and every view told.
+   */
+  updated(links: number[]) {
+    this.haystack = this.data.cards.id.map((id, i) => `${this.data.cards.title[i]!} ${id}`.toLowerCase());
+    this.setLinks(links);
+    this.emit("data");
+    this.emit("filter");
   }
 
   /** Takes the board's links anew, after a hand link was added or removed. */

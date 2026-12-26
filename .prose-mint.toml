@@ -4,8 +4,9 @@
 # content written to exercise the parsers), the manifests, the knowledge
 # trackers (record schemas) and session logs, which are working notes.
 #
-# hard-wrap is not enabled: these docs wrap at ~80 columns by choice. A PR body
-# is unwrapped and is scanned with the built-in ruleset.
+# hard-wrap is enabled, as .claude/rules/prose-style.md asks: one line per
+# paragraph (session 9 unwrapped the docs that were wrapped at ~80 columns).
+# A PR body is unwrapped and is scanned with the built-in ruleset.
 
 [scope]
 include = [
@@ -23,4 +24,5 @@ enabled = [
   "not-only-but",
   "bold-colon-opener",
   "ai-attribution",
+  "hard-wrap",
 ]

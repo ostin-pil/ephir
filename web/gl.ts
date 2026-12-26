@@ -1,5 +1,5 @@
 // The canvas renderer: raw WebGL2, instanced draws. Boxes (frames and cards)
-// are rounded rectangles with a border and a kind stripe; links are
+// are rounded rectangles filled with their kind's colour, rings the same with only a border; links are
 // screen-width quads, solid, dashed or dotted; pictures are rounded quads
 // that sample one layer of a texture array each, so every picture on the board
 // draws in one call per array. Geometry is uploaded once; panning and zooming
@@ -25,6 +25,8 @@ export interface BoxInstance {
   stripe: RGBA;
   /** Corner radius in screen pixels. */
   radius: number;
+  /** Border width in screen pixels, 1 unless given; thinned on a box too small to carry it. */
+  line?: number;
 }
 
 export interface LineInstance {
@@ -60,12 +62,12 @@ layout(location=1) in vec4 rect;
 layout(location=2) in vec4 fill;
 layout(location=3) in vec4 border;
 layout(location=4) in vec4 stripe;
-layout(location=5) in float radius;
+layout(location=5) in vec2 shape;   // radius, border width
 uniform vec3 cam;   // x, y, scale
 uniform vec2 view;  // css pixels
 out vec2 vPx;       // fragment position from the box centre, in screen px
 out vec2 vHalf;     // half size in screen px
-out vec4 vFill; out vec4 vBorder; out vec4 vStripe; out float vRadius;
+out vec4 vFill; out vec4 vBorder; out vec4 vStripe; out float vRadius; out float vLine;
 void main() {
   vec2 world = rect.xy + corner * rect.zw;
   vec2 screen = (world - cam.xy) * cam.z;
@@ -73,12 +75,13 @@ void main() {
   gl_Position.y = -gl_Position.y;
   vHalf = rect.zw * cam.z * 0.5;
   vPx = (corner - 0.5) * rect.zw * cam.z;
-  vFill = fill; vBorder = border; vStripe = stripe; vRadius = radius;
+  vFill = fill; vBorder = border; vStripe = stripe; vRadius = shape.x;
+  vLine = min(shape.y, max(1.0, min(vHalf.x, vHalf.y) * 0.35));
 }`;
 
 const BOX_FS = `#version 300 es
 precision highp float;
-in vec2 vPx; in vec2 vHalf; in vec4 vFill; in vec4 vBorder; in vec4 vStripe; in float vRadius;
+in vec2 vPx; in vec2 vHalf; in vec4 vFill; in vec4 vBorder; in vec4 vStripe; in float vRadius; in float vLine;
 out vec4 outColour;
 void main() {
   float r = min(vRadius, min(vHalf.x, vHalf.y));
@@ -91,8 +94,11 @@ void main() {
   if (vStripe.a > 0.0 && vHalf.x > 10.0 && vPx.x + vHalf.x < 4.0) c = vStripe;
   // Far out, a card is a block of its kind's colour.
   if (vStripe.a > 0.0 && vHalf.x <= 10.0) c = vec4(mix(vFill.rgb, vStripe.rgb, 0.75), vFill.a);
-  // A one-pixel border.
-  if (vBorder.a > 0.0 && d > -1.0) c = mix(c, vBorder, vBorder.a);
+  // The border, alone when the box has no fill, as a ring has none.
+  if (vBorder.a > 0.0) {
+    float edge = vBorder.a * clamp(d + vLine + 0.5, 0.0, 1.0);
+    c = vFill.a > 0.0 ? mix(c, vec4(vBorder.rgb, 1.0), edge) : vec4(vBorder.rgb, edge);
+  }
   outColour = vec4(c.rgb, c.a * alpha);
 }`;
 
@@ -257,7 +263,7 @@ interface Batch {
 }
 
 /** Floats per instance. */
-const BOX_STRIDE = 4 + 4 + 4 + 4 + 1;
+const BOX_STRIDE = 4 + 4 + 4 + 4 + 2;
 const LINE_STRIDE = 4 + 4 + 2;
 const PICTURE_STRIDE = 4 + 4 + 1;
 
@@ -321,9 +327,9 @@ export class GLRenderer {
   setBoxes(name: string, boxes: BoxInstance[]) {
     const data = new Float32Array(boxes.length * BOX_STRIDE);
     boxes.forEach((b, i) => {
-      data.set([b.x, b.y, b.w, b.h, ...b.fill, ...b.border, ...b.stripe, b.radius], i * BOX_STRIDE);
+      data.set([b.x, b.y, b.w, b.h, ...b.fill, ...b.border, ...b.stripe, b.radius, b.line ?? 1], i * BOX_STRIDE);
     });
-    this.setLayer(name, "box", this.makeBatch(BOX_STRIDE, [[1, 4], [2, 4], [3, 4], [4, 4], [5, 1]], data));
+    this.setLayer(name, "box", this.makeBatch(BOX_STRIDE, [[1, 4], [2, 4], [3, 4], [4, 4], [5, 2]], data));
   }
 
   setLines(name: string, lines: LineInstance[]) {
@@ -375,17 +381,12 @@ export class GLRenderer {
     this.gl.bufferSubData(this.gl.ARRAY_BUFFER, 0, data);
   }
 
-  /** Changes the fill and border alpha of boxes in a layer, as fading does, without rebuilding it. */
-  setBoxAlpha(name: string, alpha: (i: number) => number) {
+  /** Fills the boxes of a layer anew, as lighting and fading do, without rebuilding it. */
+  fillBoxes(name: string, fill: (i: number) => RGBA) {
     const layer = this.layers.get(name);
     if (!layer || layer.kind !== "box") return;
     const { data, buffer, count } = layer.batch;
-    for (let i = 0; i < count; i++) {
-      const a = alpha(i);
-      data[i * BOX_STRIDE + 7] = a; // fill alpha
-      data[i * BOX_STRIDE + 11] = a; // border alpha
-      data[i * BOX_STRIDE + 15] = a; // stripe alpha
-    }
+    for (let i = 0; i < count; i++) data.set(fill(i), i * BOX_STRIDE + 4);
     this.gl.bindBuffer(this.gl.ARRAY_BUFFER, buffer);
     this.gl.bufferSubData(this.gl.ARRAY_BUFFER, 0, data);
   }

@@ -302,8 +302,8 @@ kbd { padding: 0 5px; border: 1px solid var(--line); border-bottom-width: 2px; b
 .palette-label { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .palette-hint { color: var(--muted); font-size: 11.5px; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .palette-cmd { width: 14px; text-align: center; color: var(--muted); font-family: ui-monospace, monospace; }
-/* A rebuild that added or removed entries: the page offers to refresh (live.ts). */
-.live-notice { position: fixed; z-index: 40; left: 16px; bottom: 16px; display: flex; align-items: center; gap: 10px; max-width: min(560px, calc(100vw - 32px)); padding: 10px 10px 10px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 30px rgb(0 0 0 / 18%); font-size: 13px; }
+/* A rebuild that added or removed entries: the page offers to refresh (live.ts). Above the board, clear of its toolbar. */
+.live-notice { position: fixed; z-index: 40; top: 104px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; max-width: min(560px, calc(100vw - 32px)); padding: 10px 10px 10px 14px; background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: 0 8px 30px rgb(0 0 0 / 18%); font-size: 13px; }
 .live-notice > span { flex: 1; }
 .overlay-panel { position: fixed; z-index: 50; top: 12vh; left: 50%; transform: translateX(-50%); width: min(520px, 92vw); padding: 18px 22px; background: var(--panel); border: 1px solid var(--line); border-radius: 12px; box-shadow: 0 20px 60px rgb(0 0 0 / 25%); }
 .help h2 { margin: 0 0 10px; font-size: 15px; }

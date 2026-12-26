@@ -71,7 +71,7 @@ export interface CanvasView {
   /**
    * Takes a rebuild that left the same cards and frames on the board: new
    * titles, statuses, places and frame titles. The page checks that first
-   * (`sameBoard` in live.ts); the links come through the store. `moves` is
+   * (`sameBoard` in board.ts); the links come through the store. `moves` is
    * what `moves()` said before `fresh` was asked for. False, changing
    * nothing, while a card or frame is being dragged or a move is being kept,
    * or when one was made since: `fresh` may not have it, so ask again.

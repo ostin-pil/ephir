@@ -5,7 +5,7 @@ import { afterAll, describe, expect, it } from "vitest";
 import type { CanvasData } from "../src/canvas.ts";
 import { Index } from "../src/server/app.ts";
 import { Store } from "../src/store/store.ts";
-import { boardChange, sameBoard } from "../web/live.ts";
+import { boardChange, sameBoard } from "../web/board.ts";
 
 const DEMO = join(import.meta.dirname, "..", "demo");
 const STORE = mkdtempSync(join(tmpdir(), "ephir-live-"));

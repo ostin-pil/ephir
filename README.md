@@ -40,7 +40,7 @@ npm start -- path/to/project   # any project with an ephir.json
 ```
 
 Then open http://127.0.0.1:4870/. Press `?` for the keyboard. ephir follows the system's light or dark theme; press D, or the button at the top, to pick the other. `npm run dev`
-serves the page through Vite instead, for working on it. `npm test` runs the
+serves the page through Vite instead, for working on it. In the browser's console, `ephir.canvas`, `ephir.timeline` and `ephir.store` are the canvas, the timeline (once it has been opened) and the shared selection and filter: `ephir.canvas.state()` gives the camera, `ephir.canvas.goTo("pages")` flies, and `ephir.store.selected` is the selected card. `npm test` runs the
 tests.
 
 The demo isn't a repository of its own, so its timeline shows only the commits ephir made to `demo/`. `node scripts/demo-history.ts` builds it into `.cache/demo-history` with a made-up history (the studio's November, rulings proposed and accepted, sessions that list their commits); serve that with `npm start -- .cache/demo-history`. The same demo always gives the same commit hashes, which is how the demo's session logs can name them.

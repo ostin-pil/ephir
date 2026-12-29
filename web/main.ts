@@ -38,10 +38,12 @@ let current: ViewName = "canvas";
 const openId = (id: string) => (location.hash = `#/e/${encodeURIComponent(id)}`);
 
 const canvas: CanvasView = createCanvasView(data, { onOpen: openId, onFrame: (id) => inspector.show(id) });
-(window as unknown as { ephir: unknown }).ephir = { canvas, store };
 let table: TableView | null = null;
 let grid: GridView | null = null;
 let timeline: TimelineView | null = null;
+// For the browser's console, and for checks that drive the page: the views
+// and the shared state. The timeline is made the first time it is opened.
+(window as unknown as { ephir: unknown }).ephir = { canvas, store, get timeline() { return timeline; } };
 
 const inspector = createInspector({
   onGo: (id) => void go(id),

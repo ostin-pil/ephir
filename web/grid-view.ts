@@ -43,6 +43,12 @@ export function createGridView(data: CanvasData, opts: { onOpen: (i: number) => 
 
   store.on("filter", refresh);
   store.on("selection", mark);
+  store.on("data", () => {
+    for (const [i, tile] of tiles) {
+      tile.title = c.title[i]!;
+      tile.querySelector(".tile-title > span:last-child")!.textContent = c.title[i]!;
+    }
+  });
   refresh();
   return { element };
 }

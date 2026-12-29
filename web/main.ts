@@ -11,7 +11,8 @@ import { type CanvasView, createCanvasView } from "./canvas-view.ts";
 import { disposeViewers, mountModels, renderEntry } from "./entry-page.ts";
 import { type GridView, createGridView } from "./grid-view.ts";
 import { createInspector } from "./inspector.ts";
-import { closePalette, openPalette } from "./palette.ts";
+import { type Place, boardChange, followRebuilds, hideNotice, noticeShown, refreshKeepingPlace, sameBoard, showNotice, takePlace } from "./live.ts";
+import { closePalette, openPalette, paletteOpen } from "./palette.ts";
 import { KIND_ORDER, getJson, h, kindIcon, loadSite, rank, site } from "./site.ts";
 import { store } from "./state.ts";
 import { type TableView, createTableView } from "./table-view.ts";
@@ -76,6 +77,74 @@ onHandLinks(async (links) => {
     window.scrollTo(0, y);
   }
 });
+
+// A rebuild of the project while the page is open (live.ts): the board is
+// taken in place when it has the same cards, else a refresh is offered; the
+// trace, the inspector, the timeline and an open entry page are read again,
+// unless the owner is writing in them.
+
+/** Whether the owner is writing in an element: a note, or a hand link being made. */
+const writingIn = (el: Element) => !!el.querySelector(".note-input, .hand-form:not([hidden])");
+
+async function rebuilt() {
+  await loadSite();
+  await takeBoard();
+  const lit = store.trace?.data.root.id;
+  if (lit) {
+    const t = await getJson<Trace | { error: string }>(`/api/trace?id=${encodeURIComponent(lit)}`);
+    store.setTrace("error" in t ? null : t);
+  } else if (inspector.current() && !writingIn(inspector.element)) inspector.show(inspector.current());
+  void timeline?.reload();
+  if (location.hash.startsWith("#/e/") && !writingIn(page) && !paletteOpen()) {
+    const y = window.scrollY;
+    await route();
+    window.scrollTo(0, y);
+  }
+}
+
+/** Takes the board in place if it has the same cards, else offers a refresh. Asks again while a move is being made or kept. */
+async function takeBoard() {
+  for (;;) {
+    const moves = canvas.moves();
+    const fresh = await getJson<CanvasData>("/api/canvas");
+    if (!sameBoard(data, fresh)) return showNotice(`The project changed: ${boardChange(data, fresh)}.`, refresh);
+    if (canvas.update(fresh, moves)) {
+      store.updated(fresh.links);
+      canvas.linksChanged();
+      // A change that needed a refresh may have been undone since.
+      hideNotice();
+      return;
+    }
+    await new Promise((done) => setTimeout(done, 300));
+  }
+}
+
+/** Where the owner is, to keep across a refresh. */
+function place(): Place {
+  return {
+    camera: canvas.state().camera,
+    selected: inspector.current(),
+    trace: store.trace?.data.root.id ?? null,
+    filter: filterInput.value,
+    kinds: [...store.filter.kinds].map((k) => data.kinds[k]!),
+  };
+}
+
+const refresh = () => refreshKeepingPlace(place());
+
+/** Puts the owner back where a refresh found them. An entry that has gone is left unselected. */
+async function restore(kept: Place) {
+  filterInput.value = kept.filter;
+  store.setFilter(kept.filter, new Set(kept.kinds.map((k) => data.kinds.indexOf(k)).filter((k) => k >= 0)));
+  if (kept.trace) await toggleTrace(kept.trace);
+  const id = kept.selected;
+  if (id !== null) {
+    const i = store.index(id);
+    if (i !== null) store.select(i);
+    else if (current === "timeline") void timeline!.ready.then(() => timeline!.select(id));
+  }
+  canvas.look(kept.camera);
+}
 
 /** Lights the trace of an entry, or clears it when that entry's trace is already lit. */
 async function toggleTrace(id: string) {
@@ -276,6 +345,7 @@ register(
     when: () => onWorkspace() && store.selected !== null,
   },
   { id: "trace-clear", label: "Clear the trace", keys: [], run: () => store.setTrace(null), when: () => store.trace !== null },
+  { id: "refresh", label: "Refresh to see the project's changes (keeps the view)", keys: [], run: refresh, when: noticeShown },
   {
     id: "note",
     label: "Write a note on this entry",
@@ -336,3 +406,6 @@ document.getElementById("help")!.addEventListener("click", toggleHelp);
 
 window.addEventListener("hashchange", () => void route());
 await route();
+const kept = takePlace();
+if (kept) await restore(kept);
+followRebuilds(rebuilt);

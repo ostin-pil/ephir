@@ -11,7 +11,7 @@
 // are kept there too, and hand links are laid over the graph read from the
 // project.
 
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import { type FSWatcher, existsSync, readFileSync, statSync, watch } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { extname, join, relative, isAbsolute } from "node:path";
@@ -106,6 +106,13 @@ export class Index {
   private seenUnreadable: number;
   private seenError: string | null = null;
   private timelineCache: { graph: Graph; seen: SeenRecord[]; json: string } | null = null;
+  /** Counts the reads of the project that changed what the page shows; /api/events tells the page of each. */
+  version = 0;
+  /** Names this run of the server, so a page that outlives it knows its version and token are of another run. */
+  readonly run = randomBytes(9).toString("base64url");
+  /** What the last read showed, so a rebuild that changed nothing tells the page nothing. */
+  private shown: string;
+  private listeners = new Set<(version: number) => void>();
 
   constructor(root: string, manifestFile?: string, store = new Store(root)) {
     this.project = new Project(root);
@@ -122,7 +129,25 @@ export class Index {
     this.read = buildGraph(this.project, this.manifest());
     this.graph = withHandLinks(this.read, this.handLinks);
     this.media = mediaPaths(this.graph);
+    this.shown = this.fingerprint();
     this.witness();
+  }
+
+  /**
+   * What the page shows of a read: the entries and links read from the
+   * project, its problems, the version of each media file, and why the last
+   * rebuild failed, if it did. Hand links are left out: the page made them.
+   */
+  private fingerprint(): string {
+    const media = [...this.media].sort().map((path) => [path, this.thumbs.key(path)]);
+    const body = JSON.stringify([[...this.read.entries.values()], this.read.links, this.read.problems, media, this.lastError]);
+    return createHash("sha256").update(body).digest("base64url");
+  }
+
+  /** Calls `fn` with the new version each time a rebuild changes what the page shows. */
+  onChange(fn: (version: number) => void): () => void {
+    this.listeners.add(fn);
+    return () => this.listeners.delete(fn);
   }
 
   /** Notes in the store what this read of the project shows that ephir had not seen: new entries, changed statuses. */
@@ -292,7 +317,8 @@ export class Index {
     return problems;
   }
 
-  rebuild() {
+  /** Reads the project again; true when what the page shows changed, and the page has been told. */
+  rebuild(): boolean {
     try {
       this.read = buildGraph(this.project, this.manifest());
       this.graph = withHandLinks(this.read, this.handLinks);
@@ -303,6 +329,12 @@ export class Index {
       // Keep serving the last good graph, and say why it is stale.
       this.lastError = (err as Error).message;
     }
+    const shown = this.fingerprint();
+    if (shown === this.shown) return false;
+    this.shown = shown;
+    this.version++;
+    for (const fn of this.listeners) fn(this.version);
+    return true;
   }
 
   /** Rebuilds a moment after the project's files change. */
@@ -314,8 +346,7 @@ export class Index {
       if (!commit && (/(^|\/)(\.git|node_modules)(\/|$)/.test(path) || path.startsWith(".claude/worktrees/"))) return;
       if (this.timer) clearTimeout(this.timer);
       this.timer = setTimeout(() => {
-        this.rebuild();
-        onRebuild?.();
+        if (this.rebuild()) onRebuild?.();
       }, 150);
     });
   }
@@ -343,6 +374,7 @@ export function makeHandler(index: Index, options: AppOptions, port: () => numbe
     if (req.method !== "GET" && req.method !== "HEAD") return send(res, 405, "text/plain", "read-only\n");
 
     if (path === "/api/project") return json(res, projectInfo(index));
+    if (path === "/api/events") return events(index, req, res);
     if (path === "/api/entries") return json(res, [...index.graph.entries.values()].map(summary));
     if (path === "/api/canvas") return send(res, 200, "application/json; charset=utf-8", index.canvasJson());
     if (path === "/api/timeline") return send(res, 200, "application/json; charset=utf-8", index.timelineJson());
@@ -384,7 +416,35 @@ function projectInfo(index: Index) {
     ],
     idPatterns: index.graph.idPatterns,
     token: index.token,
+    run: index.run,
+    version: index.version,
   };
+}
+
+/** How often an open event stream is sent a comment, so nothing between drops it as idle. */
+export const EVENTS_KEEPALIVE_MS = 25_000;
+
+/**
+ * `/api/events`: a stream of server-sent events. Each rebuild that changes
+ * what the page shows sends `rebuilt` with the server's run and the new
+ * version; the first event is the version now, so a page that reconnects,
+ * to this run or a later one, learns what it missed.
+ */
+function events(index: Index, req: IncomingMessage, res: ServerResponse) {
+  res.writeHead(200, {
+    "Content-Type": "text/event-stream; charset=utf-8",
+    "Cache-Control": "no-store",
+    "X-Content-Type-Options": "nosniff",
+  });
+  if (req.method === "HEAD") return void res.end();
+  const tell = (version: number) => res.write(`event: rebuilt\ndata: ${JSON.stringify({ run: index.run, version })}\n\n`);
+  tell(index.version);
+  const stop = index.onChange(tell);
+  const alive = setInterval(() => res.write(": alive\n\n"), EVENTS_KEEPALIVE_MS);
+  res.on("close", () => {
+    stop();
+    clearInterval(alive);
+  });
 }
 
 /** `/thumb/<size>/<path>?v=<key>`: a thumbnail of a media file, kept for good when the key is current. */

@@ -72,6 +72,8 @@ export interface TimelineView {
   has(id: string): boolean;
   /** Settles once the history is read, or could not be. */
   ready: Promise<void>;
+  /** Reads the history again after a rebuild, keeping the zoom, the scroll and the selection. */
+  reload(): Promise<void>;
   deselect(): void;
 }
 
@@ -104,7 +106,27 @@ export function createTimelineView(data: CanvasData, opts: { onSelect: (id: stri
     info.textContent = `The timeline could not be read: ${err.message}`;
   });
 
+  /** A later read of the history; the view stays where the owner left it, unless it was never moved from the fit. */
+  async function reload() {
+    await ready;
+    let t: TimelineData;
+    try {
+      t = await getJson<TimelineData>("/api/timeline");
+    } catch (err) {
+      info.textContent = `The timeline could not be read again: ${(err as Error).message}`;
+      return;
+    }
+    const kept = { ...view };
+    const wasFitted = isFitted();
+    load(t);
+    if (!wasFitted) Object.assign(view, kept, { fitted: true });
+    resized();
+    if (selected && !byId.has(selected)) setSelected(null);
+    else if (selected) setSelected(selected);
+  }
+
   function load(t: TimelineData) {
+    byId.clear();
     const changesOf = new Map<string, StatusChange[]>();
     for (const c of t.changes) {
       const list = changesOf.get(c.id);
@@ -183,14 +205,22 @@ export function createTimelineView(data: CanvasData, opts: { onSelect: (id: stri
   const tAt = (px: number) => view.t0 + (px - LABEL_W) / view.scale;
   const minScale = () => plotW() / (Math.max(range.t1 - range.t0, DAY) * 8);
 
-  function fit() {
+  /** The view the fit gives now; a reload refits a view still there, so the new history shows whole. */
+  function fitted() {
     const span = Math.max(range.t1 - range.t0, DAY);
     // More room on the right, where the last items' labels go.
     const pad = Math.max(span * 0.03, 12 * HOUR);
-    view.scale = plotW() / (span + pad * 5);
-    view.t0 = range.t0 - pad;
-    view.y = 0;
-    view.fitted = true;
+    return { scale: plotW() / (span + pad * 5), t0: range.t0 - pad, y: 0 };
+  }
+
+  function isFitted() {
+    if (!view.fitted) return true;
+    const f = fitted();
+    return view.scale === f.scale && view.t0 === f.t0 && view.y === f.y;
+  }
+
+  function fit() {
+    Object.assign(view, fitted(), { fitted: true });
     draw();
   }
 
@@ -713,6 +743,7 @@ export function createTimelineView(data: CanvasData, opts: { onSelect: (id: stri
     },
     has: (id) => byId.has(id),
     ready,
+    reload,
     deselect: () => {
       if (selected && store.index(selected) === null) setSelected(null);
     },

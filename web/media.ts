@@ -23,7 +23,7 @@ import type { CanvasData } from "../src/canvas.ts";
 import { type GLRenderer, PictureArrays, type PictureInstance } from "./gl.ts";
 import type { ModelStills } from "./model-still.ts";
 import type { StillReply, StillRequest } from "./still-worker.ts";
-import { mediaUrl } from "./site.ts";
+import { mediaUrl, site } from "./site.ts";
 
 interface TierSpec {
   size: number;
@@ -346,8 +346,10 @@ export class CanvasMedia {
         const t0 = performance.now();
         const png = await this.drawPng(path);
         this.times.modelDraw.push(performance.now() - t0);
-        this.token ??= fetch("/api/project").then((r) => r.json()).then((p: { token: string }) => p.token);
-        const res = await fetch(`/api/thumb?path=${encodeURIComponent(path)}&v=${key}`, { method: "POST", headers: { "Content-Type": "image/png", "X-Ephir-Token": await this.token }, body: png });
+        // The page's token is renewed when the server restarts; the bench has none and asks for its own.
+        const token = (site.info as typeof site.info | null)?.token
+          ?? (await (this.token ??= fetch("/api/project").then((r) => r.json()).then((p: { token: string }) => p.token)));
+        const res = await fetch(`/api/thumb?path=${encodeURIComponent(path)}&v=${key}`, { method: "POST", headers: { "Content-Type": "image/png", "X-Ephir-Token": token }, body: png });
         if (!res.ok) throw new Error(`the server did not keep the still: ${res.status}`);
         this.times.stillsSent++;
       })();

@@ -25,7 +25,7 @@ export interface TableView {
 
 export function createTableView(data: CanvasData, opts: { onOpen: (i: number) => void }): TableView {
   const c = data.cards;
-  const linkCount = c.id.map((_, i) => store.linksOf(i).length);
+  let linkCount = c.id.map((_, i) => store.linksOf(i).length);
   const frameTitle = (i: number) => data.frames[c.frame[i]!]?.title ?? "";
 
   const columns: Column[] = [
@@ -125,6 +125,8 @@ export function createTableView(data: CanvasData, opts: { onOpen: (i: number) =>
 
   store.on("filter", refresh);
   store.on("selection", paint);
+  // The filter's refresh follows, and draws the new titles.
+  store.on("data", () => (linkCount = c.id.map((_, i) => store.linksOf(i).length)));
   refresh();
 
   return {

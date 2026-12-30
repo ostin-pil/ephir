@@ -254,6 +254,9 @@ export function createTimelineView(data: CanvasData, opts: { onSelect: (id: stri
     if (pending && loaded) reveal(pending);
   }
 
+  // Text is cut to fit by measuring it, so paint again once the bundled face has loaded.
+  void document.fonts?.ready.then(() => draw());
+
   function draw() {
     if (frame) return;
     frame = requestAnimationFrame(() => {
@@ -313,8 +316,9 @@ export function createTimelineView(data: CanvasData, opts: { onSelect: (id: stri
     ctx.beginPath();
     ctx.rect(LABEL_W, AXIS_H, width - LABEL_W, height - AXIS_H);
     ctx.clip();
-    ctx.font = "12px Inter, 'Segoe UI Variable Text', system-ui, sans-serif";
+    ctx.font = "12px 'Bricolage Grotesque Variable', Inter, 'Segoe UI Variable Text', system-ui, sans-serif";
     ctx.textBaseline = "middle";
+    labelEnds.clear();
     const left = tAt(LABEL_W - 400);
     const right = tAt(width);
     for (const lane of lanes) {
@@ -332,7 +336,8 @@ export function createTimelineView(data: CanvasData, opts: { onSelect: (id: stri
           if (on) {
             const next = row[n + 1];
             const room = (next ? x(next.t0) - 10 : width) - end - 6;
-            label(p, end + 6, y, room, p.item.id === selected ? ink : muted);
+            const drawn = label(p, end + 6, y, room, p.item.id === selected ? ink : muted);
+            if (drawn) labelEnds.set(p, end + 6 + drawn);
           }
           ctx.globalAlpha = 1;
           if (p.item.id === selected || related.has(p.item.id) || p === hovered) {
@@ -353,7 +358,7 @@ export function createTimelineView(data: CanvasData, opts: { onSelect: (id: stri
     ctx.fillRect(0, 0, width, AXIS_H);
     ctx.fillStyle = line;
     ctx.fillRect(0, AXIS_H - 1, width, 1);
-    ctx.font = "12px Inter, 'Segoe UI Variable Text', system-ui, sans-serif";
+    ctx.font = "12px 'Bricolage Grotesque Variable', Inter, 'Segoe UI Variable Text', system-ui, sans-serif";
     ctx.textBaseline = "middle";
     for (const t of ticks) {
       const tx = x(t.t);
@@ -385,11 +390,11 @@ export function createTimelineView(data: CanvasData, opts: { onSelect: (id: stri
       ctx.stroke(new Path2D(kindIconPath(lane.kind)));
       ctx.restore();
       ctx.fillStyle = ink;
-      ctx.font = "600 12.5px Inter, 'Segoe UI Variable Text', system-ui, sans-serif";
+      ctx.font = "600 12.5px 'Bricolage Grotesque Variable', Inter, 'Segoe UI Variable Text', system-ui, sans-serif";
       const name = KIND_LABEL[lane.kind] ?? lane.kind;
       ctx.fillText(name, 34, cy);
       ctx.fillStyle = muted;
-      ctx.font = "12px Inter, 'Segoe UI Variable Text', system-ui, sans-serif";
+      ctx.font = "12px 'Bricolage Grotesque Variable', Inter, 'Segoe UI Variable Text', system-ui, sans-serif";
       ctx.fillText(lane.count.toLocaleString(), 34 + ctx.measureText(name).width + 8 + 2, cy);
     }
   }
@@ -469,8 +474,12 @@ export function createTimelineView(data: CanvasData, opts: { onSelect: (id: stri
     ctx.restore();
   }
 
-  function label(p: Placed, lx: number, y: number, room: number, colour: string) {
-    if (room < 26) return;
+  /** Where each item's label ends on screen, as last painted, so a click on the label is a click on the item. */
+  const labelEnds = new Map<Placed, number>();
+
+  /** Writes an item's label in the room it has; gives the width written, 0 for none. */
+  function label(p: Placed, lx: number, y: number, room: number, colour: string): number {
+    if (room < 26) return 0;
     const it = p.item;
     let text = it.kind === "commit" || it.kind === "session" || it.title === it.id ? it.title : `${it.id} ${it.title}`;
     if (ctx.measureText(text).width > room) {
@@ -481,11 +490,12 @@ export function createTimelineView(data: CanvasData, opts: { onSelect: (id: stri
         if (ctx.measureText(`${text.slice(0, mid)}…`).width <= room) lo = mid;
         else hi = mid - 1;
       }
-      if (lo < 2) return;
+      if (lo < 2) return 0;
       text = `${text.slice(0, lo).trimEnd()}…`;
     }
     ctx.fillStyle = colour;
     ctx.fillText(text, lx, y);
+    return ctx.measureText(text).width;
   }
 
   // The axis: the finest step that keeps its labels apart.
@@ -498,7 +508,9 @@ export function createTimelineView(data: CanvasData, opts: { onSelect: (id: stri
       [HOUR, "hour", 1], [3 * HOUR, "hour", 3], [6 * HOUR, "hour", 6], [12 * HOUR, "hour", 12],
       [DAY, "day", 1], [2 * DAY, "day", 2], [7 * DAY, "day", 7], [14 * DAY, "day", 14],
       [30 * DAY, "month", 1], [91 * DAY, "month", 3], [182 * DAY, "month", 6],
-      [365 * DAY, "year", 1], [5 * 365 * DAY, "year", 5],
+      [365 * DAY, "year", 1], [5 * 365 * DAY, "year", 5], [10 * 365 * DAY, "year", 10], [25 * 365 * DAY, "year", 25],
+      [50 * 365 * DAY, "year", 50], [100 * 365 * DAY, "year", 100], [250 * 365 * DAY, "year", 250], [500 * 365 * DAY, "year", 500],
+      [1000 * 365 * DAY, "year", 1000],
     ];
     const [, unit, n] = steps.find(([ms]) => ms * view.scale >= 76) ?? steps[steps.length - 1]!;
     const out: { t: number; label: string; major: boolean }[] = [];
@@ -506,7 +518,8 @@ export function createTimelineView(data: CanvasData, opts: { onSelect: (id: stri
     if (unit === "hour") d.setMinutes(0, 0, 0);
     else d.setHours(0, 0, 0, 0);
     if (unit === "month" || unit === "year") d.setDate(1);
-    if (unit === "year") d.setMonth(0);
+    // Years step by their own count, so a coarse step costs one tick a label.
+    if (unit === "year") d.setFullYear(Math.floor(d.getFullYear() / n) * n, 0);
     for (let guard = 0; guard < 400 && d.getTime() <= to; guard++) {
       const t = d.getTime();
       const ok =
@@ -526,7 +539,7 @@ export function createTimelineView(data: CanvasData, opts: { onSelect: (id: stri
       if (unit === "hour") d.setHours(d.getHours() + 1);
       else if (unit === "day") d.setDate(d.getDate() + 1);
       else if (unit === "month") d.setMonth(d.getMonth() + 1);
-      else d.setFullYear(d.getFullYear() + 1);
+      else d.setFullYear(d.getFullYear() + n);
     }
     return out;
   }
@@ -543,7 +556,8 @@ export function createTimelineView(data: CanvasData, opts: { onSelect: (id: stri
     let best: Placed | null = null;
     let bestD = 9;
     for (const p of row) {
-      const d = px < x(p.t0) ? x(p.t0) - px : px > x(p.t1) ? px - x(p.t1) : 0;
+      const right = Math.max(x(p.t1), labelEnds.get(p) ?? -Infinity);
+      const d = px < x(p.t0) ? x(p.t0) - px : px > right ? px - right : 0;
       if (d < bestD) {
         best = p;
         bestD = d;
@@ -555,6 +569,8 @@ export function createTimelineView(data: CanvasData, opts: { onSelect: (id: stri
   const fmt = (at: string) => {
     const d = new Date(instant(at));
     const day = `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+    if (/^\d{4}$/.test(at)) return String(d.getFullYear());
+    if (/^\d{4}-\d{2}$/.test(at)) return `${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
     return /^\d{4}-\d{2}-\d{2}$/.test(at) ? day : `${day}, ${String(d.getHours()).padStart(2, "0")}:${String(d.getMinutes()).padStart(2, "0")}`;
   };
 

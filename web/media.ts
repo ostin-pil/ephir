@@ -37,6 +37,17 @@ const SMALL: TierSpec = { size: 64, chunkLayers: 512, maxChunks: 8 };
 const LARGE: TierSpec = { size: 256, chunkLayers: 32, maxChunks: 4 };
 /** The model renderer's size: stills sent to the server, and the live model. */
 const STILL_SIZE = 512;
+
+/**
+ * A picture sits inside its card, in world units: an inset on the sides and
+ * top, and a band below where the title is written on the card's own colour.
+ * The overlay's picture and title follow the same numbers (web/style.css).
+ */
+export const PICTURE_INSET = 7;
+export const PICTURE_BAND = 44;
+export function pictureBox(c: CanvasData["cards"], i: number): { x: number; y: number; w: number; h: number } {
+  return { x: c.x[i]! + PICTURE_INSET, y: c.y[i]! + PICTURE_INSET, w: c.w[i]! - 2 * PICTURE_INSET, h: c.h[i]! - PICTURE_INSET - PICTURE_BAND };
+}
 /** Thumbnails being fetched or made at once, per tier. */
 const CONCURRENCY = 6;
 /** Milliseconds of uploading allowed in one frame. */
@@ -245,7 +256,7 @@ export class CanvasMedia {
       const key = this.keys[i]!;
       const big = this.large.loaded.get(key);
       const s = big ?? this.small.loaded.get(key);
-      if (s) (big ? large : small).push({ x: c.x[i]!, y: c.y[i]!, w: c.w[i]!, h: c.h[i]!, slot: s.slot, u: s.u, v: s.v, alpha: alpha(i), radius: 8 });
+      if (s) (big ? large : small).push({ ...pictureBox(c, i), slot: s.slot, u: s.u, v: s.v, alpha: alpha(i), radius: 6 });
     }
     return { small, large };
   }
@@ -254,7 +265,7 @@ export class CanvasMedia {
   liveInstance(alpha: (i: number) => number): { pictures: PictureInstance[]; arrays: PictureArrays } {
     const i = this.liveCard;
     const c = this.data.cards;
-    const pictures = i === null || !this.liveFrame ? [] : [{ x: c.x[i]!, y: c.y[i]!, w: c.w[i]!, h: c.h[i]!, slot: 0, u: 1, v: 1, alpha: alpha(i), radius: 8 }];
+    const pictures = i === null || !this.liveFrame ? [] : [{ ...pictureBox(c, i), slot: 0, u: 1, v: 1, alpha: alpha(i), radius: 6 }];
     return { pictures, arrays: this.live };
   }
 

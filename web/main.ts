@@ -18,6 +18,7 @@ import { store } from "./state.ts";
 import { type TableView, createTableView } from "./table-view.ts";
 import { onTheme, setTheme, theme, themeChosen } from "./theme.ts";
 import { type TimelineView, createTimelineView } from "./timeline-view.ts";
+import "@fontsource-variable/bricolage-grotesque/opsz.css";
 import "./style.css";
 
 type ViewName = "canvas" | "table" | "pictures" | "timeline";
@@ -38,10 +39,12 @@ let current: ViewName = "canvas";
 const openId = (id: string) => (location.hash = `#/e/${encodeURIComponent(id)}`);
 
 const canvas: CanvasView = createCanvasView(data, { onOpen: openId, onFrame: (id) => inspector.show(id) });
-(window as unknown as { ephir: unknown }).ephir = { canvas, store };
 let table: TableView | null = null;
 let grid: GridView | null = null;
 let timeline: TimelineView | null = null;
+// For the browser's console, and for checks that drive the page: the views
+// and the shared state. The timeline is made the first time it is opened.
+(window as unknown as { ephir: unknown }).ephir = { canvas, store, get timeline() { return timeline; } };
 
 const inspector = createInspector({
   onGo: (id) => void go(id),
@@ -327,6 +330,8 @@ register(
   { id: "view-pictures", label: "Pictures", keys: ["3"], run: () => (location.hash = "#/pictures") },
   { id: "view-timeline", label: "Timeline", keys: ["4"], run: () => (location.hash = "#/timeline") },
   { id: "fit", label: "Fit the whole board", keys: ["0"], run: () => canvas.fit(), when: () => onWorkspace() && current === "canvas" },
+  { id: "distance-pages", label: "Show the pages, about the selection", keys: [], run: () => canvas.goTo("pages"), when: () => onWorkspace() && current === "canvas" },
+  { id: "distance-entries", label: "Show the entries close enough to read, about the selection", keys: [], run: () => canvas.goTo("entries"), when: () => onWorkspace() && current === "canvas" },
   { id: "fit-timeline", label: "Fit the whole timeline", keys: ["0"], run: () => timeline?.fit(), when: () => onWorkspace() && current === "timeline" },
   { id: "zoom-in", label: "Zoom in", keys: ["+", "="], run: () => (current === "timeline" ? timeline?.zoomBy(1.4) : canvas.zoomBy(1.4)), when: () => onWorkspace() && (current === "canvas" || current === "timeline") },
   { id: "zoom-out", label: "Zoom out", keys: ["-"], run: () => (current === "timeline" ? timeline?.zoomBy(1 / 1.4) : canvas.zoomBy(1 / 1.4)), when: () => onWorkspace() && (current === "canvas" || current === "timeline") },

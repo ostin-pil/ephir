@@ -43,7 +43,10 @@ export interface TimelineData {
 
 /** A date with no time is read as noon UTC, so it sits in the middle of its day. */
 export function instant(at: string): number {
-  return Date.parse(/^\d{4}-\d{2}-\d{2}$/.test(at) ? `${at}T12:00:00Z` : at);
+  // A day, a month or a year alone is read as its midday in UTC, so it never
+  // slips into the day, month or year before in a time zone behind it.
+  const m = /^(\d{4})(?:-(\d{2}))?(?:-(\d{2}))?$/.exec(at);
+  return m ? Date.parse(`${m[1]}-${m[2] ?? "01"}-${m[3] ?? "01"}T12:00:00Z`) : Date.parse(at);
 }
 
 export function timeline(graph: Graph, changes: StatusChange[], opts: { seenSince?: string | null; problems?: string[] } = {}): TimelineData {

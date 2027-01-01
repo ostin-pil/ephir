@@ -30,6 +30,10 @@ worktree_ignore: .git/info/exclude
 orphan_branch_globs: ["feature/session-*", "worktree-agent-*", "fix/*"]
 claim_command: none
 
+# work items: what is waiting to be built, one file each. A question that
+# waits on the owner or on data goes in knowledge/decisions/open-decisions.md.
+work_items: work
+
 # session logs
 log_dir: sessions
 log_archive: sessions/archive

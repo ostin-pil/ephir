@@ -16,6 +16,7 @@
     "dev": "node src/server/main.ts --dev"
   },
   "dependencies": {
+    "@fontsource-variable/bricolage-grotesque": "^6.0.0",
     "@tanstack/virtual-core": "^3.22.2",
     "d3-force": "^3.0.1",
     "dompurify": "^3.5.1",

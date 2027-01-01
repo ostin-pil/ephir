@@ -24,12 +24,13 @@ import { CanvasMedia, type MediaStats } from "./media.ts";
 import { HEADER, type HandChange, frameBox } from "../src/placement.ts";
 import type { Placed } from "../src/server/app.ts";
 import { cssKind, h, kindFill, kindIcon, kindPale, mediaUrl, site, statusPill } from "./site.ts";
+import { type Distance, distanceOf, placesOf, spread } from "./places.ts";
 import { store } from "./state.ts";
 import { colour, onTheme } from "./theme.ts";
 
 /** On-screen card width at which titles, then full cards, appear. */
 const TITLE_AT = 56;
-const FULL_AT = 210;
+const FULL_AT = 150;
 /** The most DOM cards the overlay will hold before it stops adding titles. */
 const OVERLAY_BUDGET = 1400;
 const SETTLE_MS = 110;
@@ -40,6 +41,19 @@ const LARGE_AT = 96;
 /** On-screen card width from which a card can be dragged; below it, dragging in a frame moves the frame. */
 const MOVE_AT = 40;
 const FLY_MS = 320;
+/** On-screen card width below which the board is far: lit cards become marks drawn large enough to see. */
+const FAR_AT = 18;
+/** On-screen card width from which links run behind the cards rather than over them. */
+const UNDER_AT = 60;
+/** Screen room kept left of the board when it is fitted, for the names of places. */
+const GUTTER = 150;
+/** On-screen width under which a frame carries no title of its own, and its place is named beside the board. */
+const FRAME_LABEL_AT = 90;
+/** The scale each distance button flies to, about the selection or the middle of the view. */
+const PAGES_SCALE = 0.15;
+const ENTRIES_SCALE = 0.9;
+/** Least on-screen size of a mark far out, in pixels: a lit card, one on the trace, and the selected one. */
+const MARK = { lit: [8, 5], traced: [9, 7], chosen: [13, 11] } as const;
 const NONE: RGBA = [0, 0, 0, 0];
 
 /** How each relation is drawn, in CANVAS_RELATIONS order. */
@@ -62,6 +76,8 @@ export interface CanvasView {
   toggleAllLinks(): void;
   /** Flies to show the whole lit trace. */
   fitTrace(): void;
+  /** Flies to a distance: the whole project, its pages, or its entries to read. */
+  goTo(distance: Distance): void;
   allLinks(): boolean;
   resized(): void;
   /** The current camera and view size, for debugging and tests. */
@@ -106,6 +122,16 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
     (() => { const b = h("button", { class: "tool", type: "button", title: "Zoom in (+)" }, "+"); b.addEventListener("click", () => view.zoomBy(1.4)); return b; })(),
     linksButton,
   );
+  const distanceButtons = new Map<Distance, HTMLButtonElement>();
+  const distances = h("div", { class: "distances", role: "group", "aria-label": "How close to look" },
+    ...([["project", "Project", "The whole project (0)"], ["pages", "Pages", "Close enough to read pages"], ["entries", "Entries", "Close enough to read entries"]] as const).map(([d, label, title]) => {
+      const b = h("button", { class: "tool", type: "button", title, "aria-pressed": "false" }, label) as HTMLButtonElement;
+      b.addEventListener("click", () => view.goTo(d));
+      distanceButtons.set(d, b);
+      return b;
+    }),
+  );
+  toolbar.prepend(distances);
   const element = h("div", { class: "canvas-view" }, glCanvas, overlay, toolbar);
   zoomLabel.addEventListener("click", () => view.fit());
   linksButton.addEventListener("click", () => view.toggleAllLinks());
@@ -157,6 +183,9 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
     gl.background = theme.background;
     gl.setBoxes("frames", data.frames.map((f) => ({ x: f.x, y: f.y, w: f.w, h: f.h, fill: theme.frameFill, border: NONE, stripe: NONE, radius: 16 })));
     gl.setLines("all", []);
+    // Close in, links run behind the cards; far out, over them. Both layers exist so the order holds.
+    gl.setLines("trace-under", []);
+    gl.setLines("focus-under", []);
     gl.setBoxes(
       "cards",
       c.id.map((_, i) => ({ x: c.x[i]!, y: c.y[i]!, w: c.w[i]!, h: c.h[i]!, fill: theme.pale[c.kind[i]!]!, border: NONE, stripe: NONE, radius: 8 })),
@@ -166,6 +195,7 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
     gl.setPictures("live", [], null);
     gl.setLines("trace", []);
     gl.setLines("focus", []);
+    gl.setBoxes("marks", []);
     gl.setBoxes("ring", []);
     gl.setBoxes("trace-ring", []);
     if (showAll) buildAllLinks();
@@ -209,9 +239,9 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
       // The root's ring is the heavier, so it reads as where the trace starts even when not selected.
       for (const i of t.cards) rings.push(i === t.root ? ring(c.x[i]!, c.y[i]!, c.w[i]!, c.h[i]!, 5, 12, 5) : ring(c.x[i]!, c.y[i]!, c.w[i]!, c.h[i]!, 2.5, 10, 2.5));
     }
-    gl.setLines("trace", lines);
-    gl.setBoxes("trace-ring", rings);
-    request();
+    traceLines = lines;
+    traceRings = rings;
+    placeLayers();
   }
 
   function traceBox(): { x: number; y: number; w: number; h: number } | null {
@@ -258,12 +288,78 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
     if (hov !== null && hov !== sel) for (const k of store.linksOf(hov)) lines.push(line(k, theme.hover, true));
     // Under a trace the selection only rings its card: the trace's own links are what is lit.
     if (sel !== null && !store.trace) for (const k of store.linksOf(sel)) lines.push(line(k, theme.selected, true));
-    gl.setLines("focus", lines);
+    focusLines = lines;
     // A ring round the selected card.
-    gl.setBoxes(
-      "ring",
-      sel === null ? [] : [{ x: c.x[sel]! - 4, y: c.y[sel]! - 4, w: c.w[sel]! + 8, h: c.h[sel]! + 8, fill: NONE, border: theme.selected, stripe: NONE, radius: 12, line: 4 }],
-    );
+    selRing = sel === null ? [] : [{ x: c.x[sel]! - 4, y: c.y[sel]! - 4, w: c.w[sel]! + 8, h: c.h[sel]! + 8, fill: NONE, border: theme.selected, stripe: NONE, radius: 12, line: 4 }];
+    placeLayers();
+  }
+
+  // Which distance the board is seen from decides where links and rings go.
+  let traceLines: LineInstance[] = [];
+  let focusLines: LineInstance[] = [];
+  let traceRings: BoxInstance[] = [];
+  let selRing: BoxInstance[] = [];
+  const farAt = (scale: number) => 240 * scale < FAR_AT;
+  const underAt = (scale: number) => 240 * scale >= UNDER_AT;
+  let far = farAt(camera.scale);
+  /** Below reading size, links run over the cards and the marks carry the rings; from it, links run under and rings are drawn round the cards. */
+  let under = underAt(camera.scale);
+
+  /** Puts the links, rings and marks in the layers the distance calls for. */
+  function placeLayers() {
+    gl.setLines(under ? "trace-under" : "trace", traceLines);
+    gl.setLines(under ? "trace" : "trace-under", []);
+    gl.setLines(under ? "focus-under" : "focus", focusLines);
+    gl.setLines(under ? "focus" : "focus-under", []);
+    // On a small card a ring would cover the colour it marks: the marks carry the trace and the selection there.
+    gl.setBoxes("trace-ring", under ? traceRings : []);
+    gl.setBoxes("ring", under ? selRing : []);
+    request();
+  }
+
+  /** Called as the camera moves: crossing a distance moves the layers. */
+  function checkDistance() {
+    const f = farAt(camera.scale);
+    const u = underAt(camera.scale);
+    if (f === far && u === under) return;
+    far = f;
+    under = u;
+    placeLayers();
+    buildMarks();
+  }
+
+  /**
+   * Below reading size, a card on the trace stands on a halo of the frame's
+   * colour with an ink ring outside it, so the ring never covers its colour,
+   * and the selected one is ringed the heavier. Far out every lit card is
+   * also drawn again no smaller than MARK, so a lit entry is found however
+   * far out. A card with a picture keeps its picture until it is far.
+   */
+  function buildMarks() {
+    if (under) return gl.setBoxes("marks", []);
+    const lit = lighting();
+    const fill = cardFill(lit);
+    const traced = store.trace?.cards ?? new Set<number>();
+    const sel = store.selected;
+    const plain: BoxInstance[] = [];
+    const rung: BoxInstance[] = [];
+    const box = (i: number, [minW, minH]: readonly [number, number], f: RGBA, border: RGBA, pad = 0, line = 1): BoxInstance =>
+      ({ x: c.x[i]!, y: c.y[i]!, w: c.w[i]!, h: c.h[i]!, fill: f, border, stripe: NONE, radius: 2, line, minW, minH, pad });
+    const ringed = (i: number) => {
+      const size = i === sel ? MARK.chosen : MARK.traced;
+      const line = i === sel ? 2.6 : 1.6;
+      if (far || !media.has(i)) rung.push(box(i, size, theme.frameFill, NONE, 2.6), box(i, size, fill(i), NONE));
+      rung.push(box(i, size, NONE, theme.selected, line, line));
+    };
+    if (far) {
+      for (let i = 0; i < n; i++) {
+        if (i === sel || traced.has(i)) continue;
+        if (lit(i)) plain.push(box(i, MARK.lit, fill(i), NONE));
+      }
+    }
+    for (const i of traced) if (i !== sel) ringed(i);
+    if (sel !== null) ringed(sel);
+    gl.setBoxes("marks", [...plain, ...rung]);
     request();
   }
 
@@ -284,14 +380,19 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
   const cardAlpha = (i: number) => (store.filtering() && !store.matches(i) ? 0.45 : 1);
 
   function cardFill(lit: (i: number) => boolean): (i: number) => RGBA {
+    // A faded card is mixed with the frame it sits on rather than made see-through,
+    // so the links running behind the cards stay behind it.
+    const [fr, fg, fb] = theme.frameFill;
     return (i) => {
       const [r, g, b] = (lit(i) ? theme.fill : theme.pale)[c.kind[i]!]!;
-      return [r, g, b, cardAlpha(i)];
+      const a = cardAlpha(i);
+      return [fr + (r - fr) * a, fg + (g - fg) * a, fb + (b - fb) * a, 1];
     };
   }
 
   function applyFade() {
     gl.fillBoxes("cards", cardFill(lighting()));
+    buildMarks();
     buildPictures();
     request();
     scheduleOverlay(0);
@@ -324,9 +425,12 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
     frameRequested = true;
     requestAnimationFrame(() => {
       frameRequested = false;
+      checkDistance();
       gl.draw(camera);
       followOverlay();
       zoomLabel.textContent = `${Math.round(camera.scale * 100)}%`;
+      const d = distanceOf(240 * camera.scale, FAR_AT, TITLE_AT);
+      for (const [k, b] of distanceButtons) b.setAttribute("aria-pressed", String(k === d));
     });
   }
 
@@ -362,6 +466,8 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
     overlayCamera = { ...camera };
     isLit = lighting();
     overlay.style.transform = "";
+    // A tile's words are sized with the board, so a card reads as one object at any distance.
+    overlay.style.setProperty("--z", String(camera.scale));
     const { width, height } = viewSize();
     const s = camera.scale;
     const x0 = camera.x, y0 = camera.y, x1 = x0 + width / s, y1 = y0 + height / s;
@@ -370,13 +476,15 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
     for (let f = 0; f < data.frames.length; f++) {
       const fr = data.frames[f]!;
       if (fr.x > x1 || fr.y > y1 || fr.x + fr.w < x0 || fr.y + fr.h < y0) continue;
-      if (fr.w * s < 90) continue;
+      if (fr.w * s < FRAME_LABEL_AT) continue;
       const [sx, sy] = screen(fr.x, fr.y);
       const label = h("button", { class: "frame-label", type: "button", "data-f": String(f), style: `transform: translate(${sx + 6}px, ${44 * s >= 26 ? sy + 10 * s : sy - 26}px); max-width: ${Math.max(60, fr.w * s - 12)}px` },
         h("span", { class: "frame-title" }, fr.title), h("span", { class: "frame-count" }, String(fr.members)));
       if (fr.entry) label.addEventListener("click", () => opts.onFrame(fr.entry!));
       nodes.push(label);
     }
+
+    nodes.push(...placeNames(x0, x1, y0, y1));
 
     const cw = 240 * s;
     // Small thumbnails for the cards on screen and a margin round them, large
@@ -397,6 +505,32 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
     overlay.replaceChildren(...nodes);
   }
 
+  /**
+   * Names of the places whose pages are too small for titles of their own,
+   * beside the board at the height of each place's widest row, with how many
+   * of its entries are lit. Names that would overlap move down.
+   */
+  function placeNames(x0: number, x1: number, y0: number, y1: number): HTMLElement[] {
+    const s = camera.scale;
+    const narrow = (f: number) => data.frames[f]!.w * s < FRAME_LABEL_AT;
+    const shown = placesOf(data.frames, narrow).filter((p) => !(p.box.y > y1 || p.box.y + p.box.h < y0 || p.box.x > x1 || p.box.x + p.box.w < x0));
+    if (!shown.length) return [];
+    let any = false;
+    for (let i = 0; i < n && !any; i++) any = isLit(i);
+    const ys = spread(shown.map((p) => (p.y - camera.y) * s), 22);
+    const edge = (data.bounds.x - camera.x) * s - 12;
+    return shown.map((p, k) => {
+      let lit = 0;
+      if (any) for (const f of p.frames) for (const i of members[f]!) if (isLit(i)) lit++;
+      // Right against the board's left edge while there is room, else at the view's own edge.
+      const place = edge > 120 ? `translate(${edge}px, ${ys[k]}px) translate(-100%, -50%)` : `translate(10px, ${ys[k]}px) translate(0, -50%)`;
+      const label = h("button", { class: `place-label${any && !lit ? " none-lit" : ""}`, type: "button", title: p.folder, style: `transform: ${place}` },
+        h("span", {}, p.name), lit ? h("span", { class: "frame-count" }, String(lit)) : null);
+      label.addEventListener("click", () => flyCamera(cameraFor(p.box)));
+      return label;
+    });
+  }
+
   function boxStyle(i: number) {
     const [sx, sy] = screen(c.x[i]!, c.y[i]!);
     return `transform: translate(${sx}px, ${sy}px); width: ${c.w[i]! * camera.scale}px; height: ${c.h[i]! * camera.scale}px`;
@@ -415,18 +549,26 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
     );
   }
 
+  /**
+   * A full tile: its kind's icon, ID and status along the top, and its title
+   * large at the foot. One with a picture shows it inset, at full resolution
+   * over its thumbnail, with the title on the band of colour below.
+   */
   function fullCard(i: number): HTMLElement {
     const kind = data.kinds[c.kind[i]!]!;
     const thumb = c.thumb[i];
     const id = c.id[i]!;
     const showId = !id.includes("#") && !id.includes("/") && id !== c.title[i];
-    // Close in, a picture is shown at full resolution over its thumbnail.
+    const status = statusPill(c.status[i] ?? undefined);
+    if (media.has(i)) {
+      return h("div", { class: `ocard ocard-full${cardClass(i)}`, style: boxStyle(i), "data-i": String(i) },
+        thumb ? h("img", { src: mediaUrl(thumb), alt: "", loading: "lazy", decoding: "async" }) : null,
+        h("div", { class: "oband" }, h("span", { class: "otitle" }, c.title[i]!), status),
+      );
+    }
     return h("div", { class: `ocard ocard-full${cardClass(i)}`, style: boxStyle(i), "data-i": String(i) },
-      thumb ? h("img", { src: mediaUrl(thumb), alt: "", loading: "lazy", decoding: "async" }) : null,
-      h("div", { class: "obody" },
-        h("div", { class: "ometa" }, kindIcon(kind), showId ? h("code", {}, id) : null, statusPill(c.status[i] ?? undefined)),
-        h("div", { class: "otitle" }, c.title[i]!),
-      ),
+      h("div", { class: "ometa" }, kindIcon(kind), showId ? h("code", {}, id) : null, status),
+      h("div", { class: "otitle" }, c.title[i]!),
     );
   }
 
@@ -474,6 +616,18 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
       else flight = 0;
     };
     flight = requestAnimationFrame(step);
+  }
+
+  /** The whole board, with room on its left for the names of its places. */
+  function fitCamera(): Camera {
+    const { width, height } = viewSize();
+    const b = data.bounds;
+    const at = (room: number) => clampScale(Math.min(room / (b.w * 1.08), height / (b.h * 1.15)));
+    // Room is kept only when some page would be too small at that scale for its own title.
+    const named = data.frames.some((f) => f.w * at(width) < FRAME_LABEL_AT);
+    const gutter = named ? Math.min(GUTTER, width * 0.2) : 0;
+    const s = at(width - gutter);
+    return { x: b.x - (gutter + (width - gutter - b.w * s) / 2) / s, y: b.y + b.h / 2 - height / 2 / s, scale: s };
   }
 
   function cameraFor(box: { x: number; y: number; w: number; h: number }, minScale = 0, maxScale = MAX_SCALE): Camera {
@@ -531,7 +685,7 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
   let swallowClick = false;
 
   element.addEventListener("pointerdown", (e) => {
-    if ((e.target as HTMLElement).closest(".canvas-toolbar")) return;
+    if ((e.target as HTMLElement).closest(".canvas-toolbar, .place-label")) return;
     cancelFlight();
     const [x, y] = local(e);
     const base = { x, y, moved: false, id: e.pointerId };
@@ -638,6 +792,7 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
 
   function moved() {
     buildPictures();
+    buildMarks();
     if (store.trace) updateTrace();
     updateFocus();
     request();
@@ -825,7 +980,7 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
       flyCamera(target);
     },
     fit() {
-      flyCamera(cameraFor(data.bounds));
+      flyCamera(fitCamera());
     },
     zoomBy(factor) {
       const { width, height } = viewSize();
@@ -843,6 +998,15 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
       const box = traceBox();
       // Never closer than reading distance: a short trace should not fill the screen with one card.
       if (box) flyCamera(cameraFor({ x: box.x - 40, y: box.y - 40, w: box.w + 80, h: box.h + 80 }, 0, 0.9));
+    },
+    goTo(d) {
+      if (d === "project") return view.fit();
+      const { width, height } = viewSize();
+      const sel = store.selected;
+      // About the selection, else about the middle of the view.
+      const [cx, cy] = sel !== null ? [c.x[sel]! + c.w[sel]! / 2, c.y[sel]! + c.h[sel]! / 2] : [camera.x + width / 2 / camera.scale, camera.y + height / 2 / camera.scale];
+      const s = clampScale(d === "pages" ? PAGES_SCALE : ENTRIES_SCALE);
+      flyCamera({ x: cx - width / 2 / s, y: cy - height / 2 / s, scale: s });
     },
     state: () => ({ camera: { ...camera }, ...viewSize() }),
     look(next) {
@@ -899,7 +1063,7 @@ export function createCanvasView(data: CanvasData, opts: { onOpen: (id: string) 
   };
 
   buildBoxes();
-  camera = cameraFor(data.bounds);
+  camera = fitCamera();
   setCamera(camera);
   return view;
 }
